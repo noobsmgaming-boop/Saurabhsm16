@@ -111,9 +111,6 @@ class MainActivity : Activity() {
             singleLine = true
             background = rounded(surface, 14)
             setPadding(dp(16), 0, dp(16), 0)
-            compoundDrawablePadding = dp(10)
-            setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_search, 0, 0, 0)
-            buttonTintList = ColorStateList.valueOf(muted)
         }
         val searchParams = LinearLayout.LayoutParams(-1, dp(50))
         searchParams.topMargin = dp(22)
