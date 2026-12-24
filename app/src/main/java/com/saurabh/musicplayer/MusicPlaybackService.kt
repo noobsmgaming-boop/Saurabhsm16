@@ -142,7 +142,11 @@ class MusicPlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        if (intent == null) {
+            restorePausedState()
+            return START_STICKY
+        }
+        when (intent.action) {
             ACTION_PLAY -> {
                 readQueue(intent)
                 repeatMode = intent.getIntExtra(EXTRA_REPEAT, repeatMode)
@@ -186,7 +190,7 @@ class MusicPlaybackService : Service() {
 
     private fun restorePausedState() {
         if (queue.isEmpty()) {
-            val raw = prefs.getString("queue_json", null) ?: return
+            val raw = prefs.getString("queue_json", null) ?: run { stopSelf(); return }
             try {
                 val array = JSONArray(raw)
                 for (i in 0 until array.length()) {
