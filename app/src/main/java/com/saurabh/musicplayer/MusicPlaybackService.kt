@@ -81,6 +81,8 @@ class MusicPlaybackService : Service() {
     private var resumeOnFocusGain = false
     private var noisyRegistered = false
     private var savedPosition = 0
+    private var playerPrepared = false
+    private var playWhenPrepared = false
     private var lastUiState = false
     private val audioManager by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     private val progressHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -150,7 +152,7 @@ class MusicPlaybackService : Service() {
         }
         if (queue.isEmpty() && intent.action != ACTION_PLAY && intent.action != ACTION_RESTORE && intent.action != ACTION_STOP) {
             startAsForeground()
-            restorePausedState()
+            restorePausedState(autoPlay = intent.action == ACTION_TOGGLE || prefs.getBoolean("was_playing", false))
             if (queue.isEmpty()) { stopForegroundCompat(true); return START_NOT_STICKY }
         }
         when (intent.action) {
@@ -204,7 +206,7 @@ class MusicPlaybackService : Service() {
         }
     }
 
-    private fun restorePausedState() {
+    private fun restorePausedState(autoPlay: Boolean? = null) {
         if (queue.isEmpty()) {
             val raw = prefs.getString("queue_json", null) ?: run { stopSelf(); return }
             try {
@@ -218,7 +220,7 @@ class MusicPlaybackService : Service() {
                 volume = prefs.getFloat("volume", 0.85f)
                 repeatMode = prefs.getInt("repeat", 0)
                 shuffle = prefs.getBoolean("shuffle", false)
-                if (queue.isNotEmpty()) playTrack(queueIndex, false, prefs.getInt("position", 0))
+                if (queue.isNotEmpty()) playTrack(queueIndex, autoPlay ?: prefs.getBoolean("was_playing", false), prefs.getInt("position", 0))
             } catch (_: Exception) {
                 queue.clear()
             }
@@ -228,6 +230,10 @@ class MusicPlaybackService : Service() {
     private fun requestFocusAndPlay() {
         if (player == null) {
             if (queue.isNotEmpty()) playTrack(queueIndex.coerceAtLeast(0), true, savedPosition)
+            return
+        }
+        if (!playerPrepared) {
+            playWhenPrepared = true
             return
         }
         val granted = requestAudioFocus()
@@ -269,6 +275,8 @@ class MusicPlaybackService : Service() {
         if (index !in queue.indices) return
         queueIndex = index
         savedPosition = position.coerceAtLeast(0)
+        playerPrepared = false
+        playWhenPrepared = false
         releasePlayer()
         startAsForeground()
         val track = queue[index]
@@ -281,13 +289,15 @@ class MusicPlaybackService : Service() {
                 setVolume(volume, volume)
                 setDataSource(this@MusicPlaybackService, Uri.parse(track.uri))
                 setOnPreparedListener { mp ->
+                    playerPrepared = true
                     if (savedPosition > 0) {
                         try { mp.seekTo(savedPosition) } catch (_: Exception) {}
                         savedPosition = 0
                     }
                     try { equalizer = Equalizer(0, mp.audioSessionId).apply { enabled = true } } catch (_: Exception) { equalizer = null }
                     try { bassBoost = BassBoost(0, mp.audioSessionId).apply { enabled = true } } catch (_: Exception) { bassBoost = null }
-                    if (autoPlay && requestAudioFocus()) startPreparedPlayer()
+                    if ((autoPlay || playWhenPrepared) && requestAudioFocus()) startPreparedPlayer()
+                    playWhenPrepared = false
                     else {
                         updateSessionAndNotification(false)
                         publishState(false)
@@ -329,6 +339,7 @@ class MusicPlaybackService : Service() {
     }
 
     private fun pausePlayer(abandonFocus: Boolean = false) {
+        playWhenPrepared = false
         try { if (player?.isPlaying == true) player?.pause() } catch (_: Exception) {}
         unregisterNoisyReceiver()
         resumeOnFocusGain = false
@@ -342,7 +353,7 @@ class MusicPlaybackService : Service() {
 
     private fun skipNext(fromCompletion: Boolean = false) {
         if (queue.isEmpty()) return
-        val wasPlaying = player?.isPlaying == true || fromCompletion
+        val wasPlaying = player?.isPlaying == true || playWhenPrepared || fromCompletion
         val next = when {
             shuffle && queue.size > 1 -> (queue.indices.filter { it != queueIndex }).random()
             queueIndex < queue.lastIndex -> queueIndex + 1
@@ -507,7 +518,7 @@ class MusicPlaybackService : Service() {
         prefs.edit().putString("queue_json", array.toString())
             .putInt("queue_index", queueIndex).putInt("position", position)
             .putFloat("volume", volume).putInt("repeat", repeatMode)
-            .putBoolean("shuffle", shuffle).apply()
+            .putBoolean("shuffle", shuffle).putBoolean("was_playing", player?.isPlaying == true || playWhenPrepared).apply()
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
