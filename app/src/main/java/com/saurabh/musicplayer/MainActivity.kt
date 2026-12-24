@@ -186,7 +186,7 @@ class MainActivity : Activity() {
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(18), dp(20), dp(22))
+            setPadding(dp(22), dp(22), dp(22), dp(28))
         }
 
         val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -194,8 +194,8 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             layoutParams = params(0, -2, 1f)
         }
-        brand.addView(label("SAURABH MUSIC  /  PLAYER", 9f, muted, true).apply { letterSpacing = .18f })
-        brand.addView(label("Your sound.", 27f, white, true).apply { setPadding(0, dp(7), 0, 0) })
+        brand.addView(label("SAURABH MUSIC  •  YOUR LIBRARY", 10f, muted, true).apply { letterSpacing = .18f })
+        brand.addView(label("Good evening.", 31f, white, true).apply { setPadding(0, dp(7), 0, 0) })
         top.addView(brand)
         val avatar = TextView(this).apply {
             text = "♪"
@@ -208,14 +208,14 @@ class MainActivity : Activity() {
                 setStroke(dp(1), Color.rgb(95, 95, 95))
             }
         }
-        top.addView(avatar, params(dp(50), dp(50)))
+        top.addView(avatar, params(dp(54), dp(54)))
         content.addView(top)
 
         val hero = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(17), dp(16), dp(17), dp(18))
+            setPadding(dp(20), dp(20), dp(20), dp(22))
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.rgb(58, 58, 58), Color.rgb(28, 28, 28), Color.rgb(10, 10, 10))).apply {
+                intArrayOf(Color.rgb(72, 72, 72), Color.rgb(32, 32, 32), Color.rgb(8, 8, 8))).apply {
                 cornerRadius = dp(25).toFloat()
                 setStroke(dp(1), Color.rgb(88, 88, 88))
             }
@@ -226,9 +226,9 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             layoutParams = params(0, -2, 1f)
         }
-        heroText.addView(label("YOUR MUSIC. YOUR MOMENT.", 9f, muted, true).apply { letterSpacing = .2f })
+        heroText.addView(label("MADE FOR YOUR MOMENTS", 10f, muted, true).apply { letterSpacing = .2f })
         heroText.addView(label("Feel every\nbeat.", 29f, white, true).apply { setPadding(0, dp(9), 0, dp(8)) })
-        heroText.addView(label("All your favourite tracks, in one place.", 11f, muted))
+        heroText.addView(label("Every track. One beautiful library.", 11f, muted))
         heroTop.addView(heroText)
         val heroArt = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
@@ -236,14 +236,14 @@ class MainActivity : Activity() {
             background = rounded(Color.rgb(28, 30, 42), 20, Color.rgb(116, 80, 55))
             clipToOutline = true
         }
-        heroTop.addView(heroArt, params(dp(112), dp(132)))
+        heroTop.addView(heroArt, params(dp(132), dp(148)))
         hero.addView(heroTop)
         val heroActions = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(16), 0, 0)
         }
         val explore = TextView(this).apply {
-            text = "EXPLORE YOUR MUSIC   ›"
+            text = "OPEN MUSIC LIBRARY   →"
             textSize = 10f
             letterSpacing = .1f
             typeface = Typeface.DEFAULT_BOLD
@@ -254,7 +254,7 @@ class MainActivity : Activity() {
             setOnClickListener { activeTab = "LIBRARY"; rebuildNav() }
         }
         heroActions.addView(explore)
-        heroActions.addView(label("  PREMIUM LISTENING", 9f, Color.rgb(224, 190, 169), true))
+        heroActions.addView(label("  PURE SOUND", 9f, muted, true))
         hero.addView(heroActions)
         val heroParams = params(-1, -2)
         heroParams.topMargin = dp(24)
@@ -284,8 +284,8 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(25), 0, dp(13))
         }
-        quickTitle.addView(label("LISTEN AGAIN", 16f, white, true), params(0, -2, 1f))
-        quickTitle.addView(label("YOUR LIBRARY", 9f, gold, true).apply {
+        quickTitle.addView(label("QUICK ACCESS", 17f, white, true), params(0, -2, 1f))
+        quickTitle.addView(label("SEE ALL  →", 10f, white, true).apply {
             setOnClickListener { activeTab = "LIBRARY"; rebuildNav() }
         })
         content.addView(quickTitle)
@@ -304,7 +304,7 @@ class MainActivity : Activity() {
             val tile = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(12), dp(12), dp(8), dp(12))
+                setPadding(dp(14), dp(14), dp(10), dp(14))
                 background = rounded(Color.rgb(24, 24, 24), 15, Color.rgb(60, 60, 60))
                 val symbol = TextView(this@MainActivity).apply {
                     text = item.first
@@ -322,7 +322,7 @@ class MainActivity : Activity() {
             }
             val gp = GridLayout.LayoutParams().apply {
                 width = 0
-                height = dp(66)
+                height = dp(76)
                 columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
                 setMargins(dp(3), dp(3), dp(5), dp(5))
             }
@@ -334,7 +334,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(25), 0, dp(12))
         }
-        section.addView(label("YOUR LIBRARY", 16f, white, true), params(0, -2, 1f))
+        section.addView(label("ALL YOUR TRACKS", 17f, white, true), params(0, -2, 1f))
         countView = label("0 TRACKS", 9f, gold, true)
         section.addView(countView)
         content.addView(section)
@@ -352,7 +352,7 @@ class MainActivity : Activity() {
         val mini = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), dp(7), dp(8), dp(7))
-            background = rounded(Color.rgb(25, 25, 25), 15, Color.rgb(75, 75, 75))
+            background = rounded(Color.rgb(32, 32, 32), 18, Color.rgb(90, 90, 90))
             setOnClickListener { if (current >= 0) showNowPlaying() }
         }
         miniArt = ImageView(this).apply {
@@ -490,7 +490,7 @@ class MainActivity : Activity() {
                 clipToOutline = true
             }
             showAlbumArt(song, art)
-            card.addView(art, params(dp(58), dp(58)))
+            card.addView(art, params(dp(62), dp(62)))
             val info = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(12), dp(2), dp(4), dp(2))
