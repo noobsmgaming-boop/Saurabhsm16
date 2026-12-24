@@ -203,9 +203,9 @@ class MainActivity : Activity() {
             typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
             gravity = Gravity.CENTER
             setTextColor(gold)
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Color.rgb(76, 28, 37), Color.rgb(24, 27, 39))).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Color.rgb(68, 68, 68), Color.rgb(20, 20, 20))).apply {
                 cornerRadius = dp(19).toFloat()
-                setStroke(dp(1), Color.rgb(111, 79, 54))
+                setStroke(dp(1), Color.rgb(95, 95, 95))
             }
         }
         top.addView(avatar, params(dp(50), dp(50)))
@@ -215,9 +215,9 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(17), dp(16), dp(17), dp(18))
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.rgb(52, 52, 52), Color.rgb(27, 27, 27), Color.rgb(12, 12, 12))).apply {
+                intArrayOf(Color.rgb(58, 58, 58), Color.rgb(28, 28, 28), Color.rgb(10, 10, 10))).apply {
                 cornerRadius = dp(25).toFloat()
-                setStroke(dp(1), Color.rgb(75, 75, 75))
+                setStroke(dp(1), Color.rgb(88, 88, 88))
             }
             elevation = dp(5).toFloat()
         }
@@ -227,7 +227,7 @@ class MainActivity : Activity() {
             layoutParams = params(0, -2, 1f)
         }
         heroText.addView(label("YOUR MUSIC. YOUR MOMENT.", 9f, muted, true).apply { letterSpacing = .2f })
-        heroText.addView(label("Feel every\\nbeat.", 29f, white, true).apply { setPadding(0, dp(9), 0, dp(8)) })
+        heroText.addView(label("Feel every\nbeat.", 29f, white, true).apply { setPadding(0, dp(9), 0, dp(8)) })
         heroText.addView(label("All your favourite tracks, in one place.", 11f, muted))
         heroTop.addView(heroText)
         val heroArt = ImageView(this).apply {
@@ -263,7 +263,7 @@ class MainActivity : Activity() {
         val search = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(15), 0, dp(14), 0)
-            background = rounded(Color.rgb(20, 20, 20), 16, Color.rgb(55, 55, 55))
+            background = rounded(Color.rgb(20, 20, 20), 16, Color.rgb(70, 70, 70))
         }
         search.addView(label("⌕", 25f, gold), params(dp(32), -2))
         searchInput = EditText(this).apply {
@@ -305,7 +305,7 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(12), dp(12), dp(8), dp(12))
-                background = rounded(Color.rgb(27, 27, 27), 15, Color.rgb(52, 52, 52))
+                background = rounded(Color.rgb(24, 24, 24), 15, Color.rgb(60, 60, 60))
                 val symbol = TextView(this@MainActivity).apply {
                     text = item.first
                     textSize = 22f
@@ -352,7 +352,7 @@ class MainActivity : Activity() {
         val mini = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), dp(7), dp(8), dp(7))
-            background = rounded(Color.rgb(29, 29, 29), 15, Color.rgb(65, 65, 65))
+            background = rounded(Color.rgb(25, 25, 25), 15, Color.rgb(75, 75, 75))
             setOnClickListener { if (current >= 0) showNowPlaying() }
         }
         miniArt = ImageView(this).apply {
@@ -459,7 +459,7 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 setPadding(dp(20), dp(30), dp(20), dp(30))
-                background = rounded(Color.rgb(20, 20, 20), 18, Color.rgb(42, 44, 56))
+                background = rounded(Color.rgb(20, 20, 20), 18, Color.rgb(58, 58, 58))
             }
             empty.addView(label("♫", 34f, gold, true))
             val message = when (activeTab) {
@@ -480,13 +480,13 @@ class MainActivity : Activity() {
                 background = rounded(
                     if (index == current) Color.rgb(42, 42, 42) else Color.rgb(20, 20, 20),
                     17,
-                    if (index == current) Color.rgb(105, 105, 105) else Color.rgb(39, 42, 54)
+                    if (index == current) Color.rgb(145, 145, 145) else Color.rgb(52, 52, 52)
                 )
                 setOnClickListener { playAt(index) }
             }
             val art = ImageView(this).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
-                background = gradient(intArrayOf(red, Color.rgb(46, 52, 70)), 13)
+                background = gradient(intArrayOf(Color.rgb(100, 100, 100), Color.rgb(28, 28, 28)), 13)
                 clipToOutline = true
             }
             showAlbumArt(song, art)
@@ -633,7 +633,7 @@ class MainActivity : Activity() {
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(25), dp(24), dp(25), dp(20))
-            background = gradient(intArrayOf(Color.rgb(24, 18, 25), bg, Color.rgb(10, 15, 25)), 0)
+            background = gradient(intArrayOf(Color.rgb(38, 38, 38), bg, Color.rgb(8, 8, 8)), 0)
         }
         page.addView(label("NOW PLAYING", 10f, muted, true).apply { letterSpacing = .16f })
         nowCover = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; background = gradient(intArrayOf(red, gold), 22); clipToOutline = true }
