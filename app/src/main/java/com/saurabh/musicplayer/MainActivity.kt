@@ -382,6 +382,7 @@ class MainActivity : Activity() {
             Triple("♥", "Your favorites", "FAVORITES"),
             Triple("◷", "Recently played", "RECENT"),
             Triple("↗", "Most played", "MOST_PLAYED"),
+            Triple("✧", "Made for you", "RECOMMEND"),
             Triple("✦", "Online radio", "ONLINE")
         )
         shortcutData.forEach { item ->
@@ -401,7 +402,7 @@ class MainActivity : Activity() {
                 addView(label(item.second, 11f, white, true).apply { setPadding(dp(10), 0, 0, 0) })
                 setOnClickListener {
                     activeTab = item.third
-                    if (item.third == "ONLINE") showOnlineDialog() else rebuildNav()
+                    if (item.third == "ONLINE") showOnlineDialog() else if (item.third == "RECOMMEND") showRecommendations() else rebuildNav()
                 }
             }
             val gp = GridLayout.LayoutParams().apply {
@@ -783,6 +784,30 @@ class MainActivity : Activity() {
         }
         prefs.edit().putInt("plays_$uri", count).putString("recent_uris", next.toString()).apply()
         lastRecordedUri = uri
+    }
+
+    private fun showRecommendations() {
+        if (songs.isEmpty()) {
+            Toast.makeText(this, "Add some songs to get recommendations", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val prefs = getSharedPreferences("saurabh_music", MODE_PRIVATE)
+        val recent = try { JSONArray(prefs.getString("recent_uris", "[]")) } catch (_: Exception) { JSONArray() }
+        val seed = if (recent.length() > 0) songs.firstOrNull { it.uri.toString() == recent.optString(0) } else null
+        val sameArtist = if (seed != null) songs.filter { it.artist == seed.artist && it.uri != seed.uri } else emptyList()
+        val mostPlayed = songs.sortedByDescending { prefs.getInt("plays_${it.uri}", 0) }
+            .filter { it.uri != seed?.uri && !sameArtist.contains(it) }
+        val suggestions = (sameArtist + mostPlayed).distinctBy { it.uri }.take(12)
+        if (suggestions.isEmpty()) {
+            Toast.makeText(this, "Play a few tracks to build your mix", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = suggestions.map { "${it.title}  •  ${it.artist}" }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("MADE FOR YOU")
+            .setItems(labels) { _, which ->
+                val index = songs.indexOfFirst { it.uri == suggestions[which].uri }
+                if (index >= 0) playAt(index)
+            }.setNegativeButton("Close", null).show()
     }
 
     private fun loadPlaylists() {
