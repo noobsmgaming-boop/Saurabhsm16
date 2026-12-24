@@ -6,9 +6,11 @@ import android.content.ContentUris
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -30,6 +32,7 @@ class MainActivity : Activity() {
     private lateinit var artistView: TextView
     private lateinit var playButton: TextView
     private lateinit var seek: SeekBar
+    private lateinit var albumArtView: ImageView
     private lateinit var list: LinearLayout
     private lateinit var countView: TextView
     private lateinit var searchInput: EditText
@@ -141,14 +144,16 @@ class MainActivity : Activity() {
         }
 
         val nowPlaying = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val artwork = TextView(this).apply {
-            text = "♫"
-            textSize = 27f
-            gravity = Gravity.CENTER
-            setTextColor(white)
+        albumArtView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
             background = gradient(intArrayOf(Color.rgb(255, 104, 105), Color.rgb(139, 34, 55)), 13)
+            setImageDrawable(android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(255, 104, 105), Color.rgb(139, 34, 55))
+            ).apply { cornerRadius = dp(13).toFloat() })
+            clipToOutline = true
         }
-        nowPlaying.addView(artwork, LinearLayout.LayoutParams(dp(54), dp(54)))
+        nowPlaying.addView(albumArtView, LinearLayout.LayoutParams(dp(58), dp(58)))
         val songInfo = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), 0, dp(8), 0)
@@ -285,6 +290,7 @@ class MainActivity : Activity() {
         current = index
         titleView.text = songs[index].title
         artistView.text = songs[index].artist
+        showAlbumArt(songs[index])
         renderSongs(searchInput.text.toString())
         try {
             player = MediaPlayer().apply {
@@ -302,6 +308,26 @@ class MainActivity : Activity() {
             }
         } catch (e: Exception) {
             Toast.makeText(this, "Cannot play this file", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showAlbumArt(song: Song) {
+        try {
+            val retriever = MediaMetadataRetriever()
+            retriever.setDataSource(this, song.uri)
+            val bytes = retriever.embeddedPicture
+            retriever.release()
+            if (bytes != null) {
+                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                albumArtView.setImageBitmap(bitmap)
+                albumArtView.clearColorFilter()
+            } else {
+                albumArtView.setImageResource(android.R.drawable.ic_media_play)
+                albumArtView.setColorFilter(white)
+            }
+        } catch (_: Exception) {
+            albumArtView.setImageResource(android.R.drawable.ic_media_play)
+            albumArtView.setColorFilter(white)
         }
     }
 
