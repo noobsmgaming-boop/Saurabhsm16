@@ -45,6 +45,10 @@ import android.view.inputmethod.InputMethodManager
 import android.content.Context
 import android.widget.*
 import java.util.concurrent.TimeUnit
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import org.json.JSONObject
 
 data class Song(val title: String, val artist: String, val uri: Uri, val online: Boolean = false)
 
@@ -76,15 +80,15 @@ class MainActivity : Activity() {
     private lateinit var nowTitle: TextView
     private lateinit var nowArtist: TextView
 
-    private val bg = Color.rgb(8, 10, 16)
-    private val panel = Color.rgb(19, 22, 31)
-    private val panel2 = Color.rgb(28, 31, 42)
-    private val white = Color.rgb(246, 246, 249)
-    private val muted = Color.rgb(151, 157, 171)
-    private val gold = Color.rgb(239, 184, 74)
-    private val red = Color.rgb(191, 39, 48)
-    private val line = Color.rgb(43, 47, 59)
-    private val notificationChannel = "avengers_music_playback"
+    private val bg = Color.rgb(5, 5, 5)
+    private val panel = Color.rgb(18, 18, 18)
+    private val panel2 = Color.rgb(30, 30, 30)
+    private val white = Color.rgb(250, 250, 250)
+    private val muted = Color.rgb(155, 155, 155)
+    private val gold = Color.rgb(245, 245, 245)
+    private val red = Color.rgb(85, 85, 85)
+    private val line = Color.rgb(55, 55, 55)
+    private val notificationChannel = "saurabh_music_playback"
 
     companion object { var instance: MainActivity? = null }
 
@@ -118,7 +122,7 @@ class MainActivity : Activity() {
         window.statusBarColor = bg
         window.navigationBarColor = bg
         window.decorView.systemUiVisibility = 0
-        favorites.addAll(getSharedPreferences("avengers_music", MODE_PRIVATE).getStringSet("favorites", emptySet()) ?: emptySet())
+        favorites.addAll(getSharedPreferences("saurabh_music", MODE_PRIVATE).getStringSet("favorites", emptySet()) ?: emptySet())
         instance = this
         buildHome()
         setupMediaSession()
@@ -160,11 +164,11 @@ class MainActivity : Activity() {
     }
 
     private fun buildHome() {
-        window.statusBarColor = Color.rgb(7, 8, 13)
-        window.navigationBarColor = Color.rgb(10, 11, 17)
+        window.statusBarColor = Color.rgb(5, 5, 5)
+        window.navigationBarColor = Color.rgb(10, 10, 10)
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(7, 8, 13))
+            setBackgroundColor(Color.rgb(5, 5, 5))
         }
 
         val scroll = ScrollView(this).apply {
@@ -182,11 +186,11 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             layoutParams = params(0, -2, 1f)
         }
-        brand.addView(label("STARK INDUSTRIES  /  AUDIO", 9f, gold, true).apply { letterSpacing = .18f })
-        brand.addView(label("Good evening.", 27f, white, true).apply { setPadding(0, dp(7), 0, 0) })
+        brand.addView(label("SAURABH MUSIC  /  PLAYER", 9f, muted, true).apply { letterSpacing = .18f })
+        brand.addView(label("Your sound.", 27f, white, true).apply { setPadding(0, dp(7), 0, 0) })
         top.addView(brand)
         val avatar = TextView(this).apply {
-            text = "A"
+            text = "♪"
             textSize = 23f
             typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
             gravity = Gravity.CENTER
@@ -203,9 +207,9 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(17), dp(16), dp(17), dp(18))
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.rgb(91, 24, 39), Color.rgb(43, 22, 34), Color.rgb(16, 20, 31))).apply {
+                intArrayOf(Color.rgb(52, 52, 52), Color.rgb(27, 27, 27), Color.rgb(12, 12, 12))).apply {
                 cornerRadius = dp(25).toFloat()
-                setStroke(dp(1), Color.rgb(91, 55, 59))
+                setStroke(dp(1), Color.rgb(75, 75, 75))
             }
             elevation = dp(5).toFloat()
         }
@@ -214,13 +218,13 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             layoutParams = params(0, -2, 1f)
         }
-        heroText.addView(label("THE SOUND OF HEROES", 9f, gold, true).apply { letterSpacing = .2f })
-        heroText.addView(label("Enter your\\nuniverse.", 29f, white, true).apply { setPadding(0, dp(9), 0, dp(8)) })
-        heroText.addView(label("Your music. Your moment. Your world.", 11f, Color.rgb(218, 205, 207)))
+        heroText.addView(label("YOUR MUSIC. YOUR MOMENT.", 9f, muted, true).apply { letterSpacing = .2f })
+        heroText.addView(label("Feel every\\nbeat.", 29f, white, true).apply { setPadding(0, dp(9), 0, dp(8)) })
+        heroText.addView(label("All your favourite tracks, in one place.", 11f, muted))
         heroTop.addView(heroText)
         val heroArt = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            setImageBitmap(makeFallbackArt("Avengers Assemble"))
+            setImageBitmap(makeFallbackArt("Featured music"))
             background = rounded(Color.rgb(28, 30, 42), 20, Color.rgb(116, 80, 55))
             clipToOutline = true
         }
@@ -251,7 +255,7 @@ class MainActivity : Activity() {
         val search = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(15), 0, dp(14), 0)
-            background = rounded(Color.rgb(20, 22, 31), 16, Color.rgb(47, 49, 61))
+            background = rounded(Color.rgb(20, 20, 20), 16, Color.rgb(55, 55, 55))
         }
         search.addView(label("⌕", 25f, gold), params(dp(32), -2))
         searchInput = EditText(this).apply {
@@ -272,7 +276,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(25), 0, dp(13))
         }
-        quickTitle.addView(label("JUMP BACK IN", 16f, white, true), params(0, -2, 1f))
+        quickTitle.addView(label("LISTEN AGAIN", 16f, white, true), params(0, -2, 1f))
         quickTitle.addView(label("YOUR LIBRARY", 9f, gold, true).apply {
             setOnClickListener { activeTab = "LIBRARY"; rebuildNav() }
         })
@@ -293,13 +297,13 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(12), dp(12), dp(8), dp(12))
-                background = rounded(Color.rgb(24, 26, 37), 15, Color.rgb(43, 45, 57))
+                background = rounded(Color.rgb(27, 27, 27), 15, Color.rgb(52, 52, 52))
                 val symbol = TextView(this@MainActivity).apply {
                     text = item.first
                     textSize = 22f
                     gravity = Gravity.CENTER
                     setTextColor(gold)
-                    background = rounded(Color.rgb(47, 34, 40), 11)
+                    background = rounded(Color.rgb(48, 48, 48), 11)
                 }
                 addView(symbol, params(dp(42), dp(42)))
                 addView(label(item.second, 11f, white, true).apply { setPadding(dp(10), 0, 0, 0) })
@@ -322,7 +326,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(25), 0, dp(12))
         }
-        section.addView(label("MADE FOR YOUR PHONE", 16f, white, true), params(0, -2, 1f))
+        section.addView(label("YOUR LIBRARY", 16f, white, true), params(0, -2, 1f))
         countView = label("0 TRACKS", 9f, gold, true)
         section.addView(countView)
         content.addView(section)
@@ -335,12 +339,12 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(9), dp(12), dp(7))
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.rgb(20, 21, 30), Color.rgb(10, 11, 17)))
+                intArrayOf(Color.rgb(24, 24, 24), Color.rgb(10, 10, 10)))
         }
         val mini = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), dp(7), dp(8), dp(7))
-            background = rounded(Color.rgb(31, 32, 44), 15, Color.rgb(67, 57, 59))
+            background = rounded(Color.rgb(29, 29, 29), 15, Color.rgb(65, 65, 65))
             setOnClickListener { if (current >= 0) showNowPlaying() }
         }
         miniArt = ImageView(this).apply {
@@ -447,7 +451,7 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 setPadding(dp(20), dp(30), dp(20), dp(30))
-                background = rounded(Color.rgb(20, 22, 31), 18, Color.rgb(42, 44, 56))
+                background = rounded(Color.rgb(20, 20, 20), 18, Color.rgb(42, 44, 56))
             }
             empty.addView(label("♫", 34f, gold, true))
             val message = when (activeTab) {
@@ -466,9 +470,9 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(10), dp(9), dp(9), dp(9))
                 background = rounded(
-                    if (index == current) Color.rgb(43, 31, 39) else Color.rgb(20, 22, 31),
+                    if (index == current) Color.rgb(42, 42, 42) else Color.rgb(20, 20, 20),
                     17,
-                    if (index == current) Color.rgb(123, 73, 65) else Color.rgb(39, 42, 54)
+                    if (index == current) Color.rgb(105, 105, 105) else Color.rgb(39, 42, 54)
                 )
                 setOnClickListener { playAt(index) }
             }
@@ -515,7 +519,7 @@ class MainActivity : Activity() {
     private fun toggleFavorite(song: Song) {
         val key = song.uri.toString()
         if (!favorites.add(key)) favorites.remove(key)
-        getSharedPreferences("avengers_music", MODE_PRIVATE).edit().putStringSet("favorites", favorites.toSet()).apply()
+        getSharedPreferences("saurabh_music", MODE_PRIVATE).edit().putStringSet("favorites", favorites.toSet()).apply()
         Toast.makeText(this, if (favorites.contains(key)) "Added to favorites" else "Removed from favorites", Toast.LENGTH_SHORT).show()
     }
 
@@ -591,7 +595,7 @@ class MainActivity : Activity() {
             setPadding(dp(25), dp(24), dp(25), dp(20))
             background = gradient(intArrayOf(Color.rgb(24, 18, 25), bg, Color.rgb(10, 15, 25)), 0)
         }
-        page.addView(label("AVENGERS  •  NOW PLAYING", 10f, gold, true).apply { letterSpacing = .16f })
+        page.addView(label("NOW PLAYING", 10f, muted, true).apply { letterSpacing = .16f })
         nowCover = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; background = gradient(intArrayOf(red, gold), 22); clipToOutline = true }
         showAlbumArt(songs[current], nowCover)
         val cp = params(-1, 0, 1f); cp.topMargin = dp(24); cp.bottomMargin = dp(20)
@@ -651,27 +655,28 @@ class MainActivity : Activity() {
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val colors = if (seed.hashCode() % 2 == 0) intArrayOf(Color.rgb(128, 24, 34), Color.rgb(16, 22, 36)) else intArrayOf(Color.rgb(26, 54, 91), Color.rgb(12, 15, 26))
-        paint.shader = LinearGradient(0f, 0f, size.toFloat(), size.toFloat(), colors, null, Shader.TileMode.CLAMP)
+        val shade = 28 + (kotlin.math.abs(seed.hashCode()) % 28)
+        paint.shader = LinearGradient(0f, 0f, size.toFloat(), size.toFloat(),
+            intArrayOf(Color.rgb(shade, shade, shade), Color.rgb(5, 5, 5)), null, Shader.TileMode.CLAMP)
         canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), paint)
         paint.shader = null
-        paint.color = Color.argb(45, 255, 255, 255)
-        canvas.drawCircle(256f, 238f, 178f, paint)
+        paint.color = Color.argb(35, 255, 255, 255)
+        canvas.drawCircle(256f, 250f, 190f, paint)
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 12f
-        paint.color = Color.rgb(239, 184, 74)
-        canvas.drawCircle(256f, 238f, 145f, paint)
-        paint.strokeWidth = 4f
-        canvas.drawCircle(256f, 238f, 119f, paint)
+        paint.strokeWidth = 5f
+        paint.color = Color.rgb(205, 205, 205)
+        canvas.drawCircle(256f, 250f, 164f, paint)
+        canvas.drawCircle(256f, 250f, 145f, paint)
         paint.style = Paint.Style.FILL
-        paint.color = Color.rgb(249, 208, 125)
-        paint.textAlign = Paint.Align.CENTER
-        paint.typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
-        paint.textSize = 190f
-        canvas.drawText("A", 256f, 305f, paint)
         paint.color = Color.WHITE
-        paint.textSize = 25f
-        canvas.drawText("AVENGERS AUDIO", 256f, 448f, paint)
+        paint.textAlign = Paint.Align.CENTER
+        paint.typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+        paint.textSize = 190f
+        canvas.drawText("♫", 256f, 315f, paint)
+        paint.color = Color.rgb(190, 190, 190)
+        paint.textSize = 24f
+        paint.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        canvas.drawText("MUSIC  •  ${seed.take(18).uppercase()}", 256f, 450f, paint)
         return bitmap
     }
 
@@ -680,7 +685,7 @@ class MainActivity : Activity() {
             val channel = NotificationChannel(notificationChannel, "Music playback", NotificationManager.IMPORTANCE_LOW)
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
-        mediaSession = MediaSessionCompat(this, "AvengersMusic").apply {
+        mediaSession = MediaSessionCompat(this, "SaurabhMusic").apply {
             setCallback(object : MediaSessionCompat.Callback() {
                 override fun onPlay() { runOnUiThread { togglePlay() } }
                 override fun onPause() { runOnUiThread { if (player?.isPlaying == true) togglePlay() } }
@@ -749,10 +754,98 @@ class MainActivity : Activity() {
     }
 
     private fun showLyrics(song: Song) {
-        val input = EditText(this).apply { hint = "Paste or type lyrics here"; setTextColor(white); setHintTextColor(muted); minLines = 6; gravity = Gravity.TOP; setPadding(dp(14), dp(12), dp(14), dp(12)); background = rounded(panel2, 12); setText(getSharedPreferences("avengers_music", MODE_PRIVATE).getString("lyrics_${song.uri}", "")) }
-        AlertDialog.Builder(this).setTitle("Lyrics • ${song.title}").setView(input)
-            .setPositiveButton("Save") { _, _ -> getSharedPreferences("avengers_music", MODE_PRIVATE).edit().putString("lyrics_${song.uri}", input.text.toString()).apply() }
-            .setNegativeButton("Close", null).show()
+        val saved = getSharedPreferences("saurabh_music", MODE_PRIVATE)
+            .getString("lyrics_${song.uri}", "").orEmpty()
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(12), dp(18), dp(8))
+        }
+        val status = label(if (saved.isBlank()) "Looking for lyrics online…" else "Saved lyrics", 11f, muted, true)
+        page.addView(status)
+        val lyricsView = TextView(this).apply {
+            text = saved.ifBlank { "Lyrics haven't been loaded yet. Tap “Find lyrics online” to search by artist and song title." }
+            textSize = 15f
+            setTextColor(white)
+            setLineSpacing(dp(5).toFloat(), 1f)
+            setPadding(0, dp(14), 0, dp(14))
+            gravity = Gravity.TOP
+        }
+        val scroll = ScrollView(this).apply {
+            addView(lyricsView)
+            layoutParams = params(-1, dp(300))
+        }
+        page.addView(scroll)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Lyrics • ${song.title}")
+            .setView(page)
+            .setPositiveButton("Edit / Save", null)
+            .setNeutralButton("Find lyrics online", null)
+            .setNegativeButton("Close", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                fetchLyrics(song, lyricsView, status)
+            }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val editor = EditText(this).apply {
+                    setText(lyricsView.text)
+                    setTextColor(white)
+                    setHintTextColor(muted)
+                    minLines = 8
+                    gravity = Gravity.TOP
+                    setPadding(dp(14), dp(12), dp(14), dp(12))
+                    background = rounded(panel2, 12)
+                }
+                AlertDialog.Builder(this).setTitle("Edit lyrics").setView(editor)
+                    .setPositiveButton("Save") { _, _ ->
+                        val text = editor.text.toString()
+                        getSharedPreferences("saurabh_music", MODE_PRIVATE).edit()
+                            .putString("lyrics_${song.uri}", text).apply()
+                        lyricsView.text = text
+                        status.text = "Saved lyrics"
+                    }.setNegativeButton("Cancel", null).show()
+            }
+        }
+        dialog.show()
+        if (saved.isBlank()) fetchLyrics(song, lyricsView, status)
+    }
+
+    private fun fetchLyrics(song: Song, target: TextView, status: TextView) {
+        status.text = "Searching lyrics…"
+        Thread {
+            var connection: HttpURLConnection? = null
+            try {
+                val artist = URLEncoder.encode(song.artist, "UTF-8")
+                val title = URLEncoder.encode(song.title, "UTF-8")
+                connection = (URL("https://api.lyrics.ovh/v1/$artist/$title").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                }
+                val response = if (connection.responseCode in 200..299) {
+                    connection.inputStream.bufferedReader().use { it.readText() }
+                } else ""
+                val lyrics = if (response.isNotBlank()) JSONObject(response).optString("lyrics", "") else ""
+                handler.post {
+                    if (lyrics.isNotBlank()) {
+                        target.text = lyrics
+                        status.text = "Lyrics found online"
+                        getSharedPreferences("saurabh_music", MODE_PRIVATE).edit()
+                            .putString("lyrics_${song.uri}", lyrics).apply()
+                    } else {
+                        target.text = "Lyrics weren't found for this track. You can use Edit / Save to add them manually."
+                        status.text = "No lyrics found"
+                    }
+                }
+            } catch (_: Exception) {
+                handler.post {
+                    target.text = "Couldn't connect to the lyrics service. Check your internet, then try again or add lyrics with Edit / Save."
+                    status.text = "Lyrics unavailable"
+                }
+            } finally {
+                connection?.disconnect()
+            }
+        }.start()
     }
 
     private fun showSleepTimer() {
@@ -779,7 +872,7 @@ class MainActivity : Activity() {
                 override fun onStopTrackingTouch(s: SeekBar?) {}
             })
         }
-        AlertDialog.Builder(this).setTitle("Avengers Equalizer").setView(layout).setPositiveButton("Done", null).show()
+        AlertDialog.Builder(this).setTitle("Equalizer").setView(layout).setPositiveButton("Done", null).show()
     }
 
     private fun showOnlineDialog() {
