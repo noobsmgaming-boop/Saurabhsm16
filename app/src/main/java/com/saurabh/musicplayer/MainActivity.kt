@@ -1,6 +1,22 @@
 package com.saurabh.musicplayer
 
 import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.LinearGradient
+import android.graphics.Shader
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.media.app.NotificationCompat.MediaStyle
+import androidx.media.session.MediaButtonReceiver
+import android.support.v4.media.MediaMetadataCompat
+import android.support.v4.media.session.MediaSessionCompat
+import android.support.v4.media.session.PlaybackStateCompat
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
@@ -36,6 +52,7 @@ class MainActivity : Activity() {
     private val songs = mutableListOf<Song>()
     private val favorites = mutableSetOf<String>()
     private var player: MediaPlayer? = null
+    private var mediaSession: MediaSessionCompat? = null
     private var equalizer: Equalizer? = null
     private var current = -1
     private var activeTab = "HOME"
@@ -67,6 +84,9 @@ class MainActivity : Activity() {
     private val gold = Color.rgb(239, 184, 74)
     private val red = Color.rgb(191, 39, 48)
     private val line = Color.rgb(43, 47, 59)
+    private val notificationChannel = "avengers_music_playback"
+
+    companion object { var instance: MainActivity? = null }
 
     private val progressTick = object : Runnable {
         override fun run() {
@@ -99,7 +119,10 @@ class MainActivity : Activity() {
         window.navigationBarColor = bg
         window.decorView.systemUiVisibility = 0
         favorites.addAll(getSharedPreferences("avengers_music", MODE_PRIVATE).getStringSet("favorites", emptySet()) ?: emptySet())
+        instance = this
         buildHome()
+        setupMediaSession()
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 42)
         val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
         if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) loadSongs()
         else requestPermissions(arrayOf(permission), 41)
@@ -108,6 +131,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         handler.removeCallbacks(progressTick)
+        if (instance === this) instance = null
         equalizer?.release()
         // Keep the current audio alive while the activity is recreated or backgrounded.
         super.onDestroy()
@@ -335,13 +359,14 @@ class MainActivity : Activity() {
                 setOnPreparedListener { mp ->
                     mp.start(); miniPlay.text = "Ⅱ"
                     try { equalizer = Equalizer(0, mp.audioSessionId).apply { enabled = true } } catch (_: Exception) {}
+                    updateMediaSession(true)
                     if (::nowTitle.isInitialized) updateNowPlaying()
                 }
                 setOnCompletionListener {
                     if (repeat) playAt(current)
                     else if (shuffle && songs.size > 1) playAt((songs.indices).filter { it != current }.random())
                     else if (current < songs.lastIndex) playAt(current + 1)
-                    else { miniPlay.text = "▶"; if (::nowPlay.isInitialized) nowPlay.text = "▶" }
+                    else { miniPlay.text = "▶"; if (::nowPlay.isInitialized) nowPlay.text = "▶"; updateMediaSession(false) }
                 }
                 prepareAsync()
             }
@@ -355,16 +380,16 @@ class MainActivity : Activity() {
             val bytes = retriever.embeddedPicture
             retriever.release()
             if (bytes != null) target.setImageBitmap(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
-            else target.setImageDrawable(null)
-        } catch (_: Exception) { target.setImageDrawable(null) }
+            else target.setImageBitmap(makeFallbackArt(song.title))
+        } catch (_: Exception) { target.setImageBitmap(makeFallbackArt(song.title)) }
     }
 
     private fun togglePlay() {
         val p = player
         if (p == null) { if (songs.isNotEmpty()) playAt(0); return }
         try {
-            if (p.isPlaying) { p.pause(); miniPlay.text = "▶"; if (::nowPlay.isInitialized) nowPlay.text = "▶" }
-            else { p.start(); miniPlay.text = "Ⅱ"; if (::nowPlay.isInitialized) nowPlay.text = "Ⅱ" }
+            if (p.isPlaying) { p.pause(); miniPlay.text = "▶"; if (::nowPlay.isInitialized) nowPlay.text = "▶"; updateMediaSession(false) }
+            else { p.start(); miniPlay.text = "Ⅱ"; if (::nowPlay.isInitialized) nowPlay.text = "Ⅱ"; updateMediaSession(true) }
         } catch (_: Exception) {}
     }
 
@@ -431,6 +456,107 @@ class MainActivity : Activity() {
         setPadding(dp(8), dp(10), dp(8), dp(10)); setOnClickListener { action() }
     }
 
+
+    private fun makeFallbackArt(seed: String): Bitmap {
+        val size = 512
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val colors = if (seed.hashCode() % 2 == 0) intArrayOf(Color.rgb(128, 24, 34), Color.rgb(16, 22, 36)) else intArrayOf(Color.rgb(26, 54, 91), Color.rgb(12, 15, 26))
+        paint.shader = LinearGradient(0f, 0f, size.toFloat(), size.toFloat(), colors, null, Shader.TileMode.CLAMP)
+        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), paint)
+        paint.shader = null
+        paint.color = Color.argb(45, 255, 255, 255)
+        canvas.drawCircle(256f, 238f, 178f, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 12f
+        paint.color = Color.rgb(239, 184, 74)
+        canvas.drawCircle(256f, 238f, 145f, paint)
+        paint.strokeWidth = 4f
+        canvas.drawCircle(256f, 238f, 119f, paint)
+        paint.style = Paint.Style.FILL
+        paint.color = Color.rgb(249, 208, 125)
+        paint.textAlign = Paint.Align.CENTER
+        paint.typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
+        paint.textSize = 190f
+        canvas.drawText("A", 256f, 305f, paint)
+        paint.color = Color.WHITE
+        paint.textSize = 25f
+        canvas.drawText("AVENGERS AUDIO", 256f, 448f, paint)
+        return bitmap
+    }
+
+    private fun setupMediaSession() {
+        val channel = NotificationChannel(notificationChannel, "Music playback", NotificationManager.IMPORTANCE_LOW)
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        mediaSession = MediaSessionCompat(this, "AvengersMusic").apply {
+            setCallback(object : MediaSessionCompat.Callback() {
+                override fun onPlay() { runOnUiThread { togglePlay() } }
+                override fun onPause() { runOnUiThread { if (player?.isPlaying == true) togglePlay() } }
+                override fun onSkipToNext() { runOnUiThread { if (current < songs.lastIndex) playAt(current + 1) } }
+                override fun onSkipToPrevious() { runOnUiThread { if (current > 0) playAt(current - 1) } }
+            })
+            isActive = true
+        }
+    }
+
+    private fun updateMediaSession(playing: Boolean, titleOverride: String? = null, artistOverride: String? = null) {
+        val title = titleOverride ?: songs.getOrNull(current)?.title ?: miniTitle.text.toString()
+        val artist = artistOverride ?: songs.getOrNull(current)?.artist ?: miniArtist.text.toString()
+        val art = if (current in songs.indices) {
+            try {
+                val retriever = MediaMetadataRetriever()
+                retriever.setDataSource(this, songs[current].uri)
+                val bytes = retriever.embeddedPicture
+                retriever.release()
+                if (bytes != null) BitmapFactory.decodeByteArray(bytes, 0, bytes.size) else makeFallbackArt(title)
+            } catch (_: Exception) { makeFallbackArt(title) }
+        } else makeFallbackArt(title)
+        mediaSession?.setMetadata(MediaMetadataCompat.Builder()
+            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
+            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist)
+            .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, art)
+            .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, player?.duration?.toLong() ?: 0L)
+            .build())
+        val actions = PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or PlaybackStateCompat.ACTION_PLAY_PAUSE or PlaybackStateCompat.ACTION_SKIP_TO_NEXT or PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS
+        mediaSession?.setPlaybackState(PlaybackStateCompat.Builder()
+            .setActions(actions)
+            .setState(if (playing) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED, player?.currentPosition?.toLong() ?: 0L, if (playing) 1f else 0f)
+            .build())
+        mediaSession?.isActive = true
+        showPlaybackNotification(title, artist, art, playing)
+    }
+
+    private fun showPlaybackNotification(title: String, artist: String, art: Bitmap, playing: Boolean) {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        fun action(action: String, request: Int): PendingIntent {
+            val intent = Intent(this, MusicControlReceiver::class.java).setAction(action)
+            return PendingIntent.getBroadcast(this, request, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        }
+        val notification = NotificationCompat.Builder(this, notificationChannel)
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle(title)
+            .setContentText(artist)
+            .setLargeIcon(art)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOnlyAlertOnce(true)
+            .setOngoing(playing)
+            .addAction(android.R.drawable.ic_media_previous, "Previous", action("com.saurabh.musicplayer.PREVIOUS", 1))
+            .addAction(if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play, if (playing) "Pause" else "Play", action("com.saurabh.musicplayer.PLAY_PAUSE", 2))
+            .addAction(android.R.drawable.ic_media_next, "Next", action("com.saurabh.musicplayer.NEXT", 3))
+            .setStyle(MediaStyle().setMediaSession(mediaSession?.sessionToken).setShowActionsInCompactView(0, 1, 2))
+            .build()
+        NotificationManagerCompat.from(this).notify(77, notification)
+    }
+
+    fun handleNotificationAction(action: String?) {
+        when (action) {
+            "com.saurabh.musicplayer.PREVIOUS" -> if (current > 0) playAt(current - 1)
+            "com.saurabh.musicplayer.NEXT" -> if (current < songs.lastIndex) playAt(current + 1)
+            "com.saurabh.musicplayer.PLAY_PAUSE" -> togglePlay()
+        }
+    }
+
     private fun showLyrics(song: Song) {
         val input = EditText(this).apply { hint = "Paste or type lyrics here"; setTextColor(white); setHintTextColor(muted); minLines = 6; gravity = Gravity.TOP; setPadding(dp(14), dp(12), dp(14), dp(12)); background = rounded(panel2, 12); setText(getSharedPreferences("avengers_music", MODE_PRIVATE).getString("lyrics_${song.uri}", "")) }
         AlertDialog.Builder(this).setTitle("Lyrics • ${song.title}").setView(input)
@@ -485,15 +611,21 @@ class MainActivity : Activity() {
     private fun playOnline(song: Song) {
         player?.release(); player = null; equalizer?.release(); equalizer = null
         current = -1
-        miniTitle.text = song.title; miniArtist.text = "ONLINE STREAM"; miniArt.setImageDrawable(null)
+        miniTitle.text = song.title; miniArtist.text = "ONLINE STREAM"; miniArt.setImageBitmap(makeFallbackArt(song.title))
         try {
             player = MediaPlayer().apply {
                 setAudioStreamType(AudioManager.STREAM_MUSIC)
                 setDataSource(song.uri.toString())
-                setOnPreparedListener { it.start(); miniPlay.text = "Ⅱ"; Toast.makeText(this@MainActivity, "Streaming started", Toast.LENGTH_SHORT).show() }
+                setOnPreparedListener { it.start(); miniPlay.text = "Ⅱ"; updateMediaSession(true, song.title, song.artist); Toast.makeText(this@MainActivity, "Streaming started", Toast.LENGTH_SHORT).show() }
                 setOnErrorListener { _, _, _ -> Toast.makeText(this@MainActivity, "This stream could not be played", Toast.LENGTH_LONG).show(); true }
                 prepareAsync()
             }
         } catch (_: Exception) { Toast.makeText(this, "Unable to open stream URL", Toast.LENGTH_SHORT).show() }
+    }
+}
+
+class MusicControlReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        MainActivity.instance?.handleNotificationAction(intent.action)
     }
 }
