@@ -71,7 +71,7 @@ class MainActivity : Activity() {
     private val progressTick = object : Runnable {
         override fun run() {
             val p = player
-            if (p != null && current >= 0) {
+            if (p != null && current >= 0 && ::nowProgress.isInitialized && ::nowTime.isInitialized && ::nowDuration.isInitialized) {
                 try {
                     nowProgress.max = p.duration.coerceAtLeast(1)
                     nowProgress.progress = p.currentPosition
