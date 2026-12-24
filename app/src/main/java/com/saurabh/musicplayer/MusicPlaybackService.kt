@@ -148,6 +148,11 @@ class MusicPlaybackService : Service() {
             restorePausedState()
             return START_STICKY
         }
+        if (queue.isEmpty() && intent.action != ACTION_PLAY && intent.action != ACTION_RESTORE && intent.action != ACTION_STOP) {
+            startAsForeground()
+            restorePausedState()
+            if (queue.isEmpty()) { stopForegroundCompat(true); return START_NOT_STICKY }
+        }
         when (intent.action) {
             ACTION_PLAY -> {
                 readQueue(intent)
@@ -481,6 +486,7 @@ class MusicPlaybackService : Service() {
         val track = queue.getOrNull(queueIndex)
         val position = try { player?.currentPosition ?: savedPosition } catch (_: Exception) { savedPosition }
         val duration = try { player?.duration ?: 0 } catch (_: Exception) { 0 }
+        MusicPlayerWidget.updateAll(this, track?.title ?: "Saurabh Music", track?.artist ?: "Your music library", playing)
         sendBroadcast(Intent(BROADCAST_STATE).setPackage(packageName).apply {
             putExtra(EXTRA_LIBRARY_INDEX, track?.libraryIndex ?: -1)
             putExtra(EXTRA_TITLE, track?.title ?: "")
