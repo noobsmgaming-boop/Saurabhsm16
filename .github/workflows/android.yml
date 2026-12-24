@@ -2,6 +2,8 @@ name: Android APK Build
 on:
   push:
     branches: [ main, feature/basic-player-foundation ]
+  pull_request:
+    branches: [ main ]
   workflow_dispatch:
 permissions:
   contents: read
