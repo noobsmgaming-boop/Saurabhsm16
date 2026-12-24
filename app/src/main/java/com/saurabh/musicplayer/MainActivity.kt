@@ -52,7 +52,7 @@ import java.net.URL
 import java.net.URLEncoder
 import org.json.JSONObject
 
-data class Song(val title: String, val artist: String, val uri: Uri, val online: Boolean = false)
+data class Song(val title: String, val artist: String, val uri: Uri, val online: Boolean = false, val album: String = "Unknown album", val folder: String = "Music")
 
 class MainActivity : Activity() {
     private val songs = mutableListOf<Song>()
@@ -65,6 +65,8 @@ class MainActivity : Activity() {
     private var repeatMode = 0
     private var current = -1
     private var activeTab = "HOME"
+    private var selectedBrowseValue = ""
+    private var selectedBrowseType = ""
     private var shuffle = false
     private var sleepEnd = 0L
     private var playbackReceiverRegistered = false
@@ -410,6 +412,32 @@ class MainActivity : Activity() {
         countView = label("0 TRACKS", 9f, gold, true)
         section.addView(countView)
         content.addView(section)
+        val categories = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        listOf("SONGS", "ARTISTS", "ALBUMS", "FOLDERS").forEach { tab ->
+            val chip = TextView(this).apply {
+                text = tab
+                textSize = 9f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setTextColor(if (activeTab == tab || (tab == "SONGS" && activeTab == "HOME")) bg else muted)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                background = rounded(if (activeTab == tab || (tab == "SONGS" && activeTab == "HOME")) white else panel2, 18)
+                setOnClickListener {
+                    activeTab = tab
+                    selectedBrowseValue = ""
+                    renderSongs(searchInput.text.toString())
+                    rebuildNav()
+                }
+            }
+            val lp = params(-2, -2).apply { rightMargin = dp(6) }
+            categories.addView(chip, lp)
+        }
+        val categoryScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(categories) }
+        val categoryParams = params(-1, -2).apply { bottomMargin = dp(10) }
+        content.addView(categoryScroll, categoryParams)
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(list)
         scroll.addView(content)
@@ -498,32 +526,95 @@ class MainActivity : Activity() {
     private fun loadSongs() {
         songs.clear()
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-        val projection = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST)
+        val projection = arrayOf(
+            MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST,
+            MediaStore.Audio.Media.ALBUM, MediaStore.MediaColumns.RELATIVE_PATH
+        )
         contentResolver.query(collection, projection, "${MediaStore.Audio.Media.IS_MUSIC} != 0", null, "${MediaStore.Audio.Media.DATE_ADDED} DESC")?.use { c ->
             val idCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
             val titleCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
             val artistCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+            val albumCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+            val folderCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
             while (c.moveToNext()) {
                 val id = c.getLong(idCol)
-                songs.add(Song(c.getString(titleCol) ?: "Unknown track", c.getString(artistCol) ?: "Unknown artist", ContentUris.withAppendedId(collection, id)))
+                val relative = c.getString(folderCol).orEmpty().trimEnd('/')
+                val folder = relative.substringAfterLast('/', relative).ifBlank { "Music" }
+                songs.add(Song(
+                    c.getString(titleCol) ?: "Unknown track",
+                    c.getString(artistCol) ?: "Unknown artist",
+                    ContentUris.withAppendedId(collection, id),
+                    false,
+                    c.getString(albumCol) ?: "Unknown album",
+                    folder
+                ))
             }
         }
         renderSongs(searchInput.text.toString())
     }
 
     private fun visibleSongs(query: String): List<Pair<Int, Song>> {
-        val source = when (activeTab) {
+        var source = when (activeTab) {
             "FAVORITES" -> songs.withIndex().filter { favorites.contains(it.value.uri.toString()) }
-            "LIBRARY" -> songs.withIndex().toList()
+            "GROUP_SONGS" -> songs.withIndex().filter {
+                when (selectedBrowseType) {
+                    "ARTISTS" -> it.value.artist == selectedBrowseValue
+                    "ALBUMS" -> it.value.album == selectedBrowseValue
+                    "FOLDERS" -> it.value.folder == selectedBrowseValue
+                    else -> true
+                }
+            }
             else -> songs.withIndex().toList()
         }
-        return source.filter { it.value.title.contains(query, true) || it.value.artist.contains(query, true) }
-            .map { it.index to it.value }
+        return source.filter {
+            it.value.title.contains(query, true) || it.value.artist.contains(query, true) ||
+                it.value.album.contains(query, true) || it.value.folder.contains(query, true)
+        }.map { it.index to it.value }
+    }
+
+    private fun renderGroups(query: String) {
+        list.removeAllViews()
+        val keyOf: (Song) -> String = when (activeTab) {
+            "ARTISTS" -> { song -> song.artist }
+            "ALBUMS" -> { song -> song.album }
+            else -> { song -> song.folder }
+        }
+        val groups = songs.groupBy(keyOf).filterKeys { it.contains(query, true) }.toList().sortedBy { it.first.lowercase() }
+        countView.text = "${groups.size} ${activeTab}"
+        if (groups.isEmpty()) {
+            list.addView(label("No ${activeTab.lowercase()} found.", 12f, muted).apply { setPadding(dp(8), dp(20), 0, dp(20)) })
+            return
+        }
+        groups.forEach { (name, tracks) ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+                background = rounded(panel, 15, line)
+                setOnClickListener {
+                    selectedBrowseType = activeTab
+                    selectedBrowseValue = name
+                    activeTab = "GROUP_SONGS"
+                    renderSongs(searchInput.text.toString())
+                }
+            }
+            val art = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true }
+            showAlbumArt(tracks.first(), art)
+            row.addView(art, params(dp(52), dp(52)))
+            val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0); layoutParams = params(0, -2, 1f) }
+            info.addView(label(name, 13f, white, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            info.addView(label("${tracks.size} tracks", 10f, muted).apply { setPadding(0, dp(5), 0, 0) })
+            row.addView(info)
+            row.addView(label("›", 24f, muted))
+            val lp = params(-1, -2).apply { bottomMargin = dp(8) }
+            list.addView(row, lp)
+        }
     }
 
     private fun renderSongs(query: String) {
         if (!::list.isInitialized) return
         list.removeAllViews()
+        if (activeTab == "ARTISTS" || activeTab == "ALBUMS" || activeTab == "FOLDERS") { renderGroups(query); return }
         val filtered = visibleSongs(query)
         countView.text = "${filtered.size} TRACKS"
         if (filtered.isEmpty()) {
