@@ -51,25 +51,32 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import org.json.JSONObject
+import org.json.JSONArray
 
-data class Song(val title: String, val artist: String, val uri: Uri, val online: Boolean = false)
+data class Song(val title: String, val artist: String, val uri: Uri, val online: Boolean = false, val album: String = "Unknown album", val folder: String = "Music")
 
 class MainActivity : Activity() {
     private val songs = mutableListOf<Song>()
     private val favorites = mutableSetOf<String>()
+    private val playlists = linkedMapOf<String, MutableSet<String>>()
     private val upNext = mutableListOf<Int>()
     private var playbackVolume = 0.85f
-    private var player: MediaPlayer? = null
+    private val player: MediaPlayer? get() = MusicPlaybackService.instance?.currentPlayer
     private var mediaSession: MediaSessionCompat? = null
-    private var equalizer: Equalizer? = null
+    private val equalizer: Equalizer? get() = MusicPlaybackService.instance?.equalizer
+    private var repeatMode = 0
     private var current = -1
     private var activeTab = "HOME"
+    private var selectedBrowseValue = ""
+    private var selectedBrowseType = ""
+    private var lastRecordedUri = ""
     private var shuffle = false
-    private var repeat = false
     private var sleepEnd = 0L
+    private var playbackReceiverRegistered = false
     private val handler = Handler(Looper.getMainLooper())
     // Read embedded album artwork away from the UI thread and reuse decoded bitmaps.
     private val artworkExecutor = Executors.newSingleThreadExecutor()
+    private val libraryExecutor = Executors.newSingleThreadExecutor()
     private val artworkCache = object : LruCache<String, Bitmap>(12 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
     }
@@ -115,7 +122,7 @@ class MainActivity : Activity() {
             if (sleepEnd > 0L) {
                 val left = sleepEnd - System.currentTimeMillis()
                 if (left <= 0L) {
-                    player?.pause()
+                    startServiceCommand(MusicPlaybackService.ACTION_PAUSE)
                     miniPlay.text = "▶"
                     nowPlay.text = "▶"
                     sleepEnd = 0L
@@ -132,9 +139,12 @@ class MainActivity : Activity() {
         window.navigationBarColor = bg
         window.decorView.systemUiVisibility = 0
         favorites.addAll(getSharedPreferences("saurabh_music", MODE_PRIVATE).getStringSet("favorites", emptySet()) ?: emptySet())
+        loadPlaylists()
         instance = this
         buildHome()
         setupMediaSession()
+        registerPlaybackStateReceiver()
+        startServiceCommand(MusicPlaybackService.ACTION_RESTORE)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 42)
         val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
         if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) loadSongs()
@@ -151,8 +161,10 @@ class MainActivity : Activity() {
             for (i in 0 until clip.itemCount) picked.add(clip.getItemAt(i).uri)
         }
         data.data?.let { if (it !in picked) picked.add(it) }
+        val imported = try { JSONArray(getSharedPreferences("saurabh_music", MODE_PRIVATE).getString("imported_uris", "[]")) } catch (_: Exception) { JSONArray() }
         picked.forEach { uri ->
             try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+            if ((0 until imported.length()).none { imported.optString(it) == uri.toString() }) imported.put(uri.toString())
             val name = try {
                 contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
                     if (c.moveToFirst()) c.getString(0) else null
@@ -161,6 +173,7 @@ class MainActivity : Activity() {
             val title = name?.substringBeforeLast('.')?.takeIf { it.isNotBlank() } ?: "Imported audio"
             if (songs.none { it.uri == uri }) songs.add(Song(title, "Local file", uri))
         }
+        getSharedPreferences("saurabh_music", MODE_PRIVATE).edit().putString("imported_uris", imported.toString()).apply()
         renderSongs(searchInput.text.toString())
         Toast.makeText(this, if (picked.isEmpty()) "No audio selected" else "${picked.size} audio file(s) added", Toast.LENGTH_SHORT).show()
     }
@@ -186,7 +199,17 @@ class MainActivity : Activity() {
         if (index !in songs.indices || index == current) return
         upNext.remove(index)
         upNext.add(index)
+        if (current in songs.indices) {
+            startServiceCommand(MusicPlaybackService.ACTION_QUEUE, serviceQueueIntent(0, orderedPlaybackSongs(current)))
+        }
         Toast.makeText(this, "${songs[index].title} added to Up Next", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun orderedPlaybackSongs(startIndex: Int): List<Song> {
+        if (startIndex !in songs.indices) return songs.toList()
+        val priority = listOf(startIndex) + upNext.filter { it in songs.indices && it != startIndex }
+        val order = (priority + songs.indices.filter { it !in priority }).distinct()
+        return order.map { songs[it] }
     }
 
     private fun playNextTrack() {
@@ -201,9 +224,10 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         handler.removeCallbacks(progressTick)
+        if (playbackReceiverRegistered) { try { unregisterReceiver(playbackStateReceiver) } catch (_: Exception) {}; playbackReceiverRegistered = false }
         if (instance === this) instance = null
-        equalizer?.release()
         artworkExecutor.shutdownNow()
+        libraryExecutor.shutdownNow()
         // Keep the current audio alive while the activity is recreated or backgrounded.
         super.onDestroy()
     }
@@ -356,7 +380,9 @@ class MainActivity : Activity() {
         val shortcutData = listOf(
             Triple("♫", "All songs", "LIBRARY"),
             Triple("♥", "Your favorites", "FAVORITES"),
-            Triple("◷", "Recently added", "LIBRARY"),
+            Triple("◷", "Recently played", "RECENT"),
+            Triple("↗", "Most played", "MOST_PLAYED"),
+            Triple("✧", "Made for you", "RECOMMEND"),
             Triple("✦", "Online radio", "ONLINE")
         )
         shortcutData.forEach { item ->
@@ -376,7 +402,7 @@ class MainActivity : Activity() {
                 addView(label(item.second, 11f, white, true).apply { setPadding(dp(10), 0, 0, 0) })
                 setOnClickListener {
                     activeTab = item.third
-                    if (item.third == "ONLINE") showOnlineDialog() else rebuildNav()
+                    if (item.third == "ONLINE") showOnlineDialog() else if (item.third == "RECOMMEND") showRecommendations() else rebuildNav()
                 }
             }
             val gp = GridLayout.LayoutParams().apply {
@@ -397,6 +423,32 @@ class MainActivity : Activity() {
         countView = label("0 TRACKS", 9f, gold, true)
         section.addView(countView)
         content.addView(section)
+        val categories = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        listOf("SONGS", "ARTISTS", "ALBUMS", "FOLDERS").forEach { tab ->
+            val chip = TextView(this).apply {
+                text = tab
+                textSize = 9f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setTextColor(if (activeTab == tab || (tab == "SONGS" && activeTab == "HOME")) bg else muted)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                background = rounded(if (activeTab == tab || (tab == "SONGS" && activeTab == "HOME")) white else panel2, 18)
+                setOnClickListener {
+                    activeTab = tab
+                    selectedBrowseValue = ""
+                    renderSongs(searchInput.text.toString())
+                    rebuildNav()
+                }
+            }
+            val lp = params(-2, -2).apply { rightMargin = dp(6) }
+            categories.addView(chip, lp)
+        }
+        val categoryScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(categories) }
+        val categoryParams = params(-1, -2).apply { bottomMargin = dp(10) }
+        content.addView(categoryScroll, categoryParams)
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(list)
         scroll.addView(content)
@@ -446,6 +498,7 @@ class MainActivity : Activity() {
         }
         nav.addView(navItem("⌂", "Home", "HOME"), params(0, dp(43), 1f))
         nav.addView(navItem("♡", "Favorites", "FAVORITES"), params(0, dp(43), 1f))
+        nav.addView(navItem("▦", "Playlists", "PLAYLISTS"), params(0, dp(43), 1f))
         nav.addView(navItem("▤", "Library", "LIBRARY"), params(0, dp(43), 1f))
         nav.addView(navItem("⌁", "Online", "ONLINE"), params(0, dp(43), 1f))
         bottom.addView(nav)
@@ -469,7 +522,7 @@ class MainActivity : Activity() {
         addView(label(name, 9f, if (selected) gold else muted, selected).apply { setPadding(0, dp(3), 0, 0) })
         setOnClickListener {
             activeTab = tab
-            if (tab == "ONLINE") showOnlineDialog() else renderSongs(searchInput.text.toString())
+            if (tab == "ONLINE") showOnlineDialog() else if (tab == "PLAYLISTS") showPlaylistManager() else renderSongs(searchInput.text.toString())
             rebuildNav()
         }
     }
@@ -483,34 +536,148 @@ class MainActivity : Activity() {
     }
 
     private fun loadSongs() {
-        songs.clear()
-        val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-        val projection = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST)
-        contentResolver.query(collection, projection, "${MediaStore.Audio.Media.IS_MUSIC} != 0", null, "${MediaStore.Audio.Media.DATE_ADDED} DESC")?.use { c ->
-            val idCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-            val titleCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
-            val artistCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
-            while (c.moveToNext()) {
-                val id = c.getLong(idCol)
-                songs.add(Song(c.getString(titleCol) ?: "Unknown track", c.getString(artistCol) ?: "Unknown artist", ContentUris.withAppendedId(collection, id)))
+        libraryExecutor.execute {
+            val loaded = mutableListOf<Song>()
+            val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            val projection = arrayOf(
+                MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST,
+                MediaStore.Audio.Media.ALBUM, MediaStore.Audio.Media.DATA
+            )
+            try {
+                contentResolver.query(
+                    collection, projection, "${MediaStore.Audio.Media.IS_MUSIC} != 0", null,
+                    "${MediaStore.Audio.Media.DATE_ADDED} DESC"
+                )?.use { c ->
+                    val idCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                    val titleCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                    val artistCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                    val albumCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+                    val folderCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
+                    while (c.moveToNext()) {
+                        val id = c.getLong(idCol)
+                        val filePath = c.getString(folderCol).orEmpty()
+                        val folder = filePath.substringBeforeLast('/', "Music").substringAfterLast('/').ifBlank { "Music" }
+                        loaded.add(Song(
+                            c.getString(titleCol) ?: "Unknown track",
+                            c.getString(artistCol) ?: "Unknown artist",
+                            ContentUris.withAppendedId(collection, id),
+                            false,
+                            c.getString(albumCol) ?: "Unknown album",
+                            folder
+                        ))
+                    }
+                }
+            } catch (_: Exception) {
+                // Fall back to core columns on older MediaStore providers.
+                try {
+                    val basic = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST)
+                    contentResolver.query(collection, basic, "${MediaStore.Audio.Media.IS_MUSIC} != 0", null,
+                        "${MediaStore.Audio.Media.DATE_ADDED} DESC")?.use { c ->
+                        val idCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                        val titleCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                        val artistCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                        while (c.moveToNext()) {
+                            val id = c.getLong(idCol)
+                            loaded.add(Song(c.getString(titleCol) ?: "Unknown track",
+                                c.getString(artistCol) ?: "Unknown artist",
+                                ContentUris.withAppendedId(collection, id)))
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+            // Re-add audio files explicitly imported through the document picker.
+            try {
+                val imported = JSONArray(getSharedPreferences("saurabh_music", MODE_PRIVATE).getString("imported_uris", "[]"))
+                for (i in 0 until imported.length()) {
+                    val uri = Uri.parse(imported.optString(i))
+                    if (loaded.none { it.uri == uri }) {
+                        val name = contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                            if (c.moveToFirst()) c.getString(0) else null
+                        }
+                        loaded.add(Song(name?.substringBeforeLast('.') ?: "Imported audio", "Local file", uri, false, "Imported", "Device files"))
+                    }
+                }
+            } catch (_: Exception) {}
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                songs.clear()
+                songs.addAll(loaded)
+                renderSongs(searchInput.text.toString())
             }
         }
-        renderSongs(searchInput.text.toString())
     }
 
     private fun visibleSongs(query: String): List<Pair<Int, Song>> {
-        val source = when (activeTab) {
+        val prefs = getSharedPreferences("saurabh_music", MODE_PRIVATE)
+        var source = when (activeTab) {
             "FAVORITES" -> songs.withIndex().filter { favorites.contains(it.value.uri.toString()) }
-            "LIBRARY" -> songs.withIndex().toList()
+            "RECENT" -> {
+                val history = try { JSONArray(prefs.getString("recent_uris", "[]")) } catch (_: Exception) { JSONArray() }
+                (0 until history.length()).mapNotNull { i ->
+                    val index = songs.indexOfFirst { it.uri.toString() == history.optString(i) }
+                    if (index >= 0) songs.withIndex().firstOrNull { it.index == index } else null
+                }
+            }
+            "MOST_PLAYED" -> songs.withIndex().sortedByDescending { prefs.getInt("plays_${it.value.uri}", 0) }
+            "GROUP_SONGS" -> songs.withIndex().filter {
+                when (selectedBrowseType) {
+                    "ARTISTS" -> it.value.artist == selectedBrowseValue
+                    "ALBUMS" -> it.value.album == selectedBrowseValue
+                    "FOLDERS" -> it.value.folder == selectedBrowseValue
+                    else -> true
+                }
+            }
             else -> songs.withIndex().toList()
         }
-        return source.filter { it.value.title.contains(query, true) || it.value.artist.contains(query, true) }
-            .map { it.index to it.value }
+        return source.filter {
+            it.value.title.contains(query, true) || it.value.artist.contains(query, true) ||
+                it.value.album.contains(query, true) || it.value.folder.contains(query, true)
+        }.map { it.index to it.value }
+    }
+
+    private fun renderGroups(query: String) {
+        list.removeAllViews()
+        val keyOf: (Song) -> String = when (activeTab) {
+            "ARTISTS" -> { song -> song.artist }
+            "ALBUMS" -> { song -> song.album }
+            else -> { song -> song.folder }
+        }
+        val groups = songs.groupBy(keyOf).filterKeys { it.contains(query, true) }.toList().sortedBy { it.first.lowercase() }
+        countView.text = "${groups.size} ${activeTab}"
+        if (groups.isEmpty()) {
+            list.addView(label("No ${activeTab.lowercase()} found.", 12f, muted).apply { setPadding(dp(8), dp(20), 0, dp(20)) })
+            return
+        }
+        groups.forEach { (name, tracks) ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+                background = rounded(panel, 15, line)
+                setOnClickListener {
+                    selectedBrowseType = activeTab
+                    selectedBrowseValue = name
+                    activeTab = "GROUP_SONGS"
+                    renderSongs(searchInput.text.toString())
+                }
+            }
+            val art = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true }
+            showAlbumArt(tracks.first(), art)
+            row.addView(art, params(dp(52), dp(52)))
+            val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0); layoutParams = params(0, -2, 1f) }
+            info.addView(label(name, 13f, white, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            info.addView(label("${tracks.size} tracks", 10f, muted).apply { setPadding(0, dp(5), 0, 0) })
+            row.addView(info)
+            row.addView(label("›", 24f, muted))
+            val lp = params(-1, -2).apply { bottomMargin = dp(8) }
+            list.addView(row, lp)
+        }
     }
 
     private fun renderSongs(query: String) {
         if (!::list.isInitialized) return
         list.removeAllViews()
+        if (activeTab == "ARTISTS" || activeTab == "ALBUMS" || activeTab == "FOLDERS") { renderGroups(query); return }
         val filtered = visibleSongs(query)
         countView.text = "${filtered.size} TRACKS"
         if (filtered.isEmpty()) {
@@ -593,44 +760,210 @@ class MainActivity : Activity() {
     private fun showSongOptions(index: Int) {
         if (index !in songs.indices) return
         val song = songs[index]
-        val options = arrayOf(if (favorites.contains(song.uri.toString())) "Remove from Favorites" else "Add to Favorites", "Play now", "Add to Up Next", "Show lyrics")
+        val options = arrayOf(if (favorites.contains(song.uri.toString())) "Remove from Favorites" else "Add to Favorites", "Play now", "Add to Up Next", "Add to Playlist", "Show lyrics")
         AlertDialog.Builder(this).setTitle(song.title).setItems(options) { _, which ->
             when (which) {
                 0 -> { toggleFavorite(song); renderSongs(searchInput.text.toString()) }
                 1 -> playAt(index)
                 2 -> addToUpNext(index)
-                3 -> showLyrics(song)
+                3 -> choosePlaylistForSong(song)
+                4 -> showLyrics(song)
             }
         }.show()
     }
 
+    private fun recordPlay(song: Song) {
+        val prefs = getSharedPreferences("saurabh_music", MODE_PRIVATE)
+        val uri = song.uri.toString()
+        val count = prefs.getInt("plays_$uri", 0) + 1
+        val recent = try { JSONArray(prefs.getString("recent_uris", "[]")) } catch (_: Exception) { JSONArray() }
+        val next = JSONArray().put(uri)
+        for (i in 0 until recent.length()) {
+            val old = recent.optString(i)
+            if (old != uri && next.length() < 100) next.put(old)
+        }
+        prefs.edit().putInt("plays_$uri", count).putString("recent_uris", next.toString()).apply()
+        lastRecordedUri = uri
+    }
+
+    private fun showRecommendations() {
+        if (songs.isEmpty()) {
+            Toast.makeText(this, "Add some songs to get recommendations", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val prefs = getSharedPreferences("saurabh_music", MODE_PRIVATE)
+        val recent = try { JSONArray(prefs.getString("recent_uris", "[]")) } catch (_: Exception) { JSONArray() }
+        val seed = if (recent.length() > 0) songs.firstOrNull { it.uri.toString() == recent.optString(0) } else null
+        val sameArtist = if (seed != null) songs.filter { it.artist == seed.artist && it.uri != seed.uri } else emptyList()
+        val mostPlayed = songs.sortedByDescending { prefs.getInt("plays_${it.uri}", 0) }
+            .filter { it.uri != seed?.uri && !sameArtist.contains(it) }
+        val suggestions = (sameArtist + mostPlayed).distinctBy { it.uri }.take(12)
+        if (suggestions.isEmpty()) {
+            Toast.makeText(this, "Play a few tracks to build your mix", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = suggestions.map { "${it.title}  •  ${it.artist}" }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("MADE FOR YOU")
+            .setItems(labels) { _, which ->
+                val index = songs.indexOfFirst { it.uri == suggestions[which].uri }
+                if (index >= 0) playAt(index)
+            }.setNegativeButton("Close", null).show()
+    }
+
+    private fun loadPlaylists() {
+        playlists.clear()
+        val raw = getSharedPreferences("saurabh_music", MODE_PRIVATE).getString("playlists_json", null) ?: return
+        try {
+            val array = JSONArray(raw)
+            for (i in 0 until array.length()) {
+                val item = array.getJSONObject(i)
+                val name = item.optString("name").trim()
+                val tracks = item.optJSONArray("tracks") ?: JSONArray()
+                if (name.isNotBlank()) {
+                    val uris = mutableSetOf<String>()
+                    for (j in 0 until tracks.length()) uris.add(tracks.optString(j))
+                    playlists[name] = uris
+                }
+            }
+        } catch (_: Exception) { playlists.clear() }
+    }
+
+    private fun persistPlaylists() {
+        val array = JSONArray()
+        playlists.forEach { (name, tracks) ->
+            val values = JSONArray()
+            tracks.forEach { values.put(it) }
+            array.put(JSONObject().put("name", name).put("tracks", values))
+        }
+        getSharedPreferences("saurabh_music", MODE_PRIVATE).edit().putString("playlists_json", array.toString()).apply()
+    }
+
+    private fun createPlaylistDialog(onCreated: ((String) -> Unit)? = null) {
+        val input = EditText(this).apply {
+            hint = "Playlist name"
+            setTextColor(white)
+            setHintTextColor(muted)
+            setSingleLine(true)
+            background = rounded(panel2, 12)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        }
+        AlertDialog.Builder(this).setTitle("Create playlist").setView(input)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Create") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isBlank()) Toast.makeText(this, "Enter a playlist name", Toast.LENGTH_SHORT).show()
+                else if (playlists.containsKey(name)) Toast.makeText(this, "Playlist already exists", Toast.LENGTH_SHORT).show()
+                else {
+                    playlists[name] = mutableSetOf()
+                    persistPlaylists()
+                    onCreated?.invoke(name)
+                    Toast.makeText(this, "Playlist created", Toast.LENGTH_SHORT).show()
+                }
+            }.show()
+    }
+
+    private fun choosePlaylistForSong(song: Song) {
+        val names = playlists.keys.toList()
+        val options = names + "＋ Create new playlist"
+        AlertDialog.Builder(this).setTitle("Add to playlist").setItems(options.toTypedArray()) { _, which ->
+            if (which == names.size) {
+                createPlaylistDialog { name ->
+                    playlists[name]?.add(song.uri.toString())
+                    persistPlaylists()
+                }
+            } else {
+                playlists[names[which]]?.add(song.uri.toString())
+                persistPlaylists()
+                Toast.makeText(this, "Added to ${names[which]}", Toast.LENGTH_SHORT).show()
+            }
+        }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun showPlaylistManager() {
+        val names = playlists.keys.toList()
+        val options = names + "＋ Create new playlist"
+        AlertDialog.Builder(this).setTitle("YOUR PLAYLISTS").setItems(options.toTypedArray()) { _, which ->
+            if (which == names.size) createPlaylistDialog { showPlaylistManager() }
+            else showPlaylistDetails(names[which])
+        }.setPositiveButton("Done", null).show()
+    }
+
+    private fun showPlaylistDetails(name: String) {
+        val uris = playlists[name] ?: return
+        val tracks = songs.filter { uris.contains(it.uri.toString()) }
+        val options = arrayOf("Play playlist", "Rename playlist", "Delete playlist")
+        AlertDialog.Builder(this).setTitle("$name • ${tracks.size} tracks").setItems(options) { _, which ->
+            when (which) {
+                0 -> {
+                    if (tracks.isEmpty()) Toast.makeText(this, "This playlist is empty", Toast.LENGTH_SHORT).show()
+                    else {
+                        val first = songs.indexOfFirst { it.uri == tracks.first().uri }
+                        current = first
+                        miniTitle.text = tracks.first().title
+                        miniArtist.text = tracks.first().artist
+                        showAlbumArt(tracks.first(), miniArt)
+                        startServiceCommand(MusicPlaybackService.ACTION_PLAY, serviceQueueIntent(0, tracks))
+                    }
+                }
+                1 -> {
+                    val input = EditText(this).apply { setText(name); setTextColor(white); setSingleLine(true) }
+                    AlertDialog.Builder(this).setTitle("Rename playlist").setView(input)
+                        .setNegativeButton("Cancel", null).setPositiveButton("Save") { _, _ ->
+                            val newName = input.text.toString().trim()
+                            if (newName.isNotBlank() && newName != name && !playlists.containsKey(newName)) {
+                                playlists[newName] = playlists.remove(name) ?: mutableSetOf()
+                                persistPlaylists()
+                            }
+                        }.show()
+                }
+                2 -> AlertDialog.Builder(this).setTitle("Delete $name?")
+                    .setMessage("Songs in your library will not be deleted.")
+                    .setNegativeButton("Cancel", null).setPositiveButton("Delete") { _, _ ->
+                        playlists.remove(name)
+                        persistPlaylists()
+                    }.show()
+            }
+        }.setNegativeButton("Close", null).show()
+    }
+
+    private fun startServiceCommand(action: String, configure: (Intent.() -> Unit)? = null) {
+        val intent = Intent(this, MusicPlaybackService::class.java).setAction(action)
+        configure?.invoke(intent)
+        try {
+            if (MusicPlaybackService.instance == null && (action == MusicPlaybackService.ACTION_PLAY)) {
+                androidx.core.content.ContextCompat.startForegroundService(this, intent)
+            } else {
+                startService(intent)
+            }
+        } catch (_: Exception) {
+            Toast.makeText(this, "Playback service could not start", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun serviceQueueIntent(startIndex: Int, items: List<Song> = songs): (Intent.() -> Unit) = {
+        putStringArrayListExtra(MusicPlaybackService.EXTRA_URIS, ArrayList(items.map { it.uri.toString() }))
+        putStringArrayListExtra(MusicPlaybackService.EXTRA_TITLES, ArrayList(items.map { it.title }))
+        putStringArrayListExtra(MusicPlaybackService.EXTRA_ARTISTS, ArrayList(items.map { it.artist }))
+        putIntegerArrayListExtra(MusicPlaybackService.EXTRA_INDICES, ArrayList(items.map { song -> songs.indexOfFirst { it.uri == song.uri } }))
+        putExtra(MusicPlaybackService.EXTRA_START_INDEX, startIndex)
+        putExtra(MusicPlaybackService.EXTRA_VOLUME, playbackVolume)
+        putExtra(MusicPlaybackService.EXTRA_SHUFFLE, shuffle)
+        putExtra(MusicPlaybackService.EXTRA_REPEAT, repeatMode)
+    }
+
     private fun playAt(index: Int) {
         if (index !in songs.indices) return
-        player?.release(); player = null
-        equalizer?.release(); equalizer = null
         current = index
         upNext.remove(index)
         val song = songs[index]
-        miniTitle.text = song.title; miniArtist.text = song.artist
+        if (lastRecordedUri != song.uri.toString()) recordPlay(song)
+        miniTitle.text = song.title
+        miniArtist.text = song.artist
         showAlbumArt(song, miniArt)
         renderSongs(searchInput.text.toString())
-        try {
-            player = MediaPlayer().apply {
-                setAudioStreamType(AudioManager.STREAM_MUSIC)
-                setVolume(playbackVolume, playbackVolume)
-                setDataSource(this@MainActivity, song.uri)
-                setOnPreparedListener { mp ->
-                    mp.start(); miniPlay.text = "Ⅱ"
-                    try { equalizer = Equalizer(0, mp.audioSessionId).apply { enabled = true } } catch (_: Exception) {}
-                    updateMediaSession(true)
-                    if (::nowTitle.isInitialized) updateNowPlaying()
-                }
-                setOnCompletionListener {
-                    if (repeat) playAt(current) else playNextTrack()
-                }
-                prepareAsync()
-            }
-        } catch (_: Exception) { Toast.makeText(this, "Unable to play this audio", Toast.LENGTH_SHORT).show() }
+        startServiceCommand(MusicPlaybackService.ACTION_PLAY, serviceQueueIntent(0, orderedPlaybackSongs(index)))
+        miniPlay.text = "Ⅱ"
+        if (::nowTitle.isInitialized) updateNowPlaying()
     }
 
     private fun showAlbumArt(song: Song, target: ImageView) {
@@ -677,12 +1010,14 @@ class MainActivity : Activity() {
     }
 
     private fun togglePlay() {
-        val p = player
-        if (p == null) { if (songs.isNotEmpty()) playAt(0); return }
-        try {
-            if (p.isPlaying) { p.pause(); miniPlay.text = "▶"; if (::nowPlay.isInitialized) nowPlay.text = "▶"; updateMediaSession(false) }
-            else { p.start(); miniPlay.text = "Ⅱ"; if (::nowPlay.isInitialized) nowPlay.text = "Ⅱ"; updateMediaSession(true) }
-        } catch (_: Exception) {}
+        if (player == null && current < 0) {
+            if (songs.isNotEmpty()) playAt(0) else Toast.makeText(this, "Add music to your library first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        startServiceCommand(MusicPlaybackService.ACTION_TOGGLE)
+        val playing = player?.isPlaying == true
+        miniPlay.text = if (playing) "Ⅱ" else "▶"
+        if (::nowPlay.isInitialized) nowPlay.text = if (playing) "Ⅱ" else "▶"
     }
 
     private fun showNowPlaying() {
@@ -757,6 +1092,10 @@ class MainActivity : Activity() {
         val controls = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(4)) }
         controls.addView(control("⤨", 21f, if (shuffle) gold else muted) {
             shuffle = !shuffle
+            startServiceCommand(MusicPlaybackService.ACTION_MODES) {
+                putExtra(MusicPlaybackService.EXTRA_SHUFFLE, shuffle)
+                putExtra(MusicPlaybackService.EXTRA_REPEAT, repeatMode)
+            }
             Toast.makeText(this@MainActivity, if (shuffle) "Shuffle on" else "Shuffle off", Toast.LENGTH_SHORT).show()
         })
         controls.addView(control("⏮", 25f, white) { if (current > 0) playAt(current - 1) })
@@ -766,9 +1105,13 @@ class MainActivity : Activity() {
         val playParams = params(dp(62), dp(62)).apply { setMargins(dp(17), 0, dp(17), 0) }
         controls.addView(nowPlay, playParams)
         controls.addView(control("⏭", 25f, white) { playNextTrack() })
-        controls.addView(control("↻", 21f, if (repeat) gold else muted) {
-            repeat = !repeat
-            Toast.makeText(this@MainActivity, if (repeat) "Repeat one on" else "Repeat off", Toast.LENGTH_SHORT).show()
+        controls.addView(control("↻", 21f, if (repeatMode > 0) gold else muted) {
+            repeatMode = (repeatMode + 1) % 3
+            startServiceCommand(MusicPlaybackService.ACTION_MODES) {
+                putExtra(MusicPlaybackService.EXTRA_SHUFFLE, shuffle)
+                putExtra(MusicPlaybackService.EXTRA_REPEAT, repeatMode)
+            }
+            Toast.makeText(this@MainActivity, listOf("Repeat off", "Repeat one", "Repeat all")[repeatMode], Toast.LENGTH_SHORT).show()
         })
         page.addView(controls)
 
@@ -784,7 +1127,10 @@ class MainActivity : Activity() {
         volumeRow.addView(label("🔊", 13f, muted))
         volumeSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar?, p: Int, user: Boolean) {
-                if (user) { playbackVolume = p / 100f; player?.setVolume(playbackVolume, playbackVolume) }
+                if (user) {
+                    playbackVolume = p / 100f
+                    startServiceCommand(MusicPlaybackService.ACTION_VOLUME) { putExtra(MusicPlaybackService.EXTRA_VOLUME, playbackVolume) }
+                }
             }
             override fun onStartTrackingTouch(s: SeekBar?) {}
             override fun onStopTrackingTouch(s: SeekBar?) {}
@@ -901,70 +1247,62 @@ class MainActivity : Activity() {
         return bitmap
     }
 
+    // Playback MediaSession and notification are owned by MusicPlaybackService.
+    private val playbackStateReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val playing = intent?.getBooleanExtra(MusicPlaybackService.EXTRA_PLAYING, false) ?: false
+            val index = intent?.getIntExtra(MusicPlaybackService.EXTRA_LIBRARY_INDEX, -1) ?: -1
+            val title = intent?.getStringExtra(MusicPlaybackService.EXTRA_TITLE).orEmpty()
+            val artist = intent?.getStringExtra(MusicPlaybackService.EXTRA_ARTIST).orEmpty()
+            if (index in songs.indices) {
+                current = index
+                if (playing && lastRecordedUri != songs[index].uri.toString()) recordPlay(songs[index])
+                miniTitle.text = songs[index].title
+                miniArtist.text = songs[index].artist
+                showAlbumArt(songs[index], miniArt)
+            } else if (title.isNotBlank()) {
+                current = -1
+                miniTitle.text = title
+                miniArtist.text = artist
+                miniArt.setImageBitmap(makeFallbackArt(title))
+            }
+            miniPlay.text = if (playing) "Ⅱ" else "▶"
+            if (::nowPlay.isInitialized) nowPlay.text = miniPlay.text
+            if (::nowTitle.isInitialized && current in songs.indices) updateNowPlaying()
+        }
+    }
+
+    private fun registerPlaybackStateReceiver() {
+        val filter = android.content.IntentFilter(MusicPlaybackService.BROADCAST_STATE)
+        try {
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(playbackStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            else {
+                @Suppress("DEPRECATION")
+                registerReceiver(playbackStateReceiver, filter)
+            }
+            playbackReceiverRegistered = true
+        } catch (_: Exception) { playbackReceiverRegistered = false }
+    }
+
     private fun setupMediaSession() {
-        if (Build.VERSION.SDK_INT >= 26) {
-            val channel = NotificationChannel(notificationChannel, "Music playback", NotificationManager.IMPORTANCE_LOW)
-            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-        }
-        mediaSession = MediaSessionCompat(this, "SaurabhMusic").apply {
-            setCallback(object : MediaSessionCompat.Callback() {
-                override fun onPlay() { runOnUiThread { togglePlay() } }
-                override fun onPause() { runOnUiThread { if (player?.isPlaying == true) togglePlay() } }
-                override fun onSkipToNext() { runOnUiThread { if (current < songs.lastIndex) playAt(current + 1) } }
-                override fun onSkipToPrevious() { runOnUiThread { if (current > 0) playAt(current - 1) } }
-            })
-            isActive = true
-        }
+        // The service is started on demand when the user selects a track.
     }
 
     private fun updateMediaSession(playing: Boolean, titleOverride: String? = null, artistOverride: String? = null) {
-        val title = titleOverride ?: songs.getOrNull(current)?.title ?: miniTitle.text.toString()
-        val artist = artistOverride ?: songs.getOrNull(current)?.artist ?: miniArtist.text.toString()
-        // Never extract embedded artwork synchronously here: this method runs on the UI thread.
-        val currentSong = songs.getOrNull(current)
-        val art = currentSong?.let { artworkCache.get(it.uri.toString()) } ?: makeFallbackArt(title)
-        mediaSession?.setMetadata(MediaMetadataCompat.Builder()
-            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
-            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist)
-            .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, art)
-            .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, player?.duration?.toLong() ?: 0L)
-            .build())
-        val actions = PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or PlaybackStateCompat.ACTION_PLAY_PAUSE or PlaybackStateCompat.ACTION_SKIP_TO_NEXT or PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS
-        mediaSession?.setPlaybackState(PlaybackStateCompat.Builder()
-            .setActions(actions)
-            .setState(if (playing) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED, player?.currentPosition?.toLong() ?: 0L, if (playing) 1f else 0f)
-            .build())
-        mediaSession?.isActive = true
-        showPlaybackNotification(title, artist, art, playing)
+        // The service publishes the authoritative playback state and notification.
+        miniPlay.text = if (playing) "Ⅱ" else "▶"
+        if (::nowPlay.isInitialized) nowPlay.text = miniPlay.text
     }
 
     private fun showPlaybackNotification(title: String, artist: String, art: Bitmap, playing: Boolean) {
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
-        fun action(action: String, request: Int): PendingIntent {
-            val intent = Intent(this, MusicControlReceiver::class.java).setAction(action)
-            return PendingIntent.getBroadcast(this, request, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        }
-        val notification = NotificationCompat.Builder(this, notificationChannel)
-            .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle(title)
-            .setContentText(artist)
-            .setLargeIcon(art)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setOnlyAlertOnce(true)
-            .setOngoing(playing)
-            .addAction(android.R.drawable.ic_media_previous, "Previous", action("com.saurabh.musicplayer.PREVIOUS", 1))
-            .addAction(if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play, if (playing) "Pause" else "Play", action("com.saurabh.musicplayer.PLAY_PAUSE", 2))
-            .addAction(android.R.drawable.ic_media_next, "Next", action("com.saurabh.musicplayer.NEXT", 3))
-            .setStyle(MediaStyle().setMediaSession(mediaSession?.sessionToken).setShowActionsInCompactView(0, 1, 2))
-            .build()
-        NotificationManagerCompat.from(this).notify(77, notification)
+        // Notification is generated by the foreground playback service.
     }
 
     fun handleNotificationAction(action: String?) {
         when (action) {
-            "com.saurabh.musicplayer.PREVIOUS" -> if (current > 0) playAt(current - 1)
-            "com.saurabh.musicplayer.NEXT" -> if (current < songs.lastIndex) playAt(current + 1)
-            "com.saurabh.musicplayer.PLAY_PAUSE" -> togglePlay()
+            "com.saurabh.musicplayer.PREVIOUS" -> startServiceCommand(MusicPlaybackService.ACTION_PREVIOUS)
+            "com.saurabh.musicplayer.NEXT" -> startServiceCommand(MusicPlaybackService.ACTION_NEXT)
+            "com.saurabh.musicplayer.PLAY_PAUSE" -> startServiceCommand(MusicPlaybackService.ACTION_TOGGLE)
         }
     }
 
@@ -1077,6 +1415,14 @@ class MainActivity : Activity() {
         if (eq == null) { Toast.makeText(this, "Start playing a song first to use Equalizer", Toast.LENGTH_SHORT).show(); return }
         val bands = eq.numberOfBands.toInt()
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), dp(8)) }
+        val bass = MusicPlaybackService.instance?.bassBoost
+        val bassToggle = Switch(this).apply {
+            text = "Bass Boost"
+            setTextColor(white)
+            isChecked = bass?.enabled == true
+            setOnCheckedChangeListener { _, enabled -> try { bass?.enabled = enabled } catch (_: Exception) {} }
+        }
+        layout.addView(bassToggle)
         for (i in 0 until bands) {
             val range = eq.getBandLevelRange()
             val seek = SeekBar(this).apply { max = (range[1] - range[0]).toInt(); progress = (eq.getBandLevel(i.toShort()).toInt() - range[0]).coerceIn(0, max) }
@@ -1199,19 +1545,13 @@ class MainActivity : Activity() {
     }
 
     private fun playOnline(song: Song) {
-        player?.release(); player = null; equalizer?.release(); equalizer = null
         current = -1
-        miniTitle.text = song.title; miniArtist.text = "ONLINE STREAM"; miniArt.setImageBitmap(makeFallbackArt(song.title))
-        try {
-            player = MediaPlayer().apply {
-                setAudioStreamType(AudioManager.STREAM_MUSIC)
-                setVolume(playbackVolume, playbackVolume)
-                setDataSource(song.uri.toString())
-                setOnPreparedListener { it.start(); miniPlay.text = "Ⅱ"; updateMediaSession(true, song.title, song.artist); Toast.makeText(this@MainActivity, "Streaming started", Toast.LENGTH_SHORT).show() }
-                setOnErrorListener { _, _, _ -> Toast.makeText(this@MainActivity, "This stream could not be played", Toast.LENGTH_LONG).show(); true }
-                prepareAsync()
-            }
-        } catch (_: Exception) { Toast.makeText(this, "Unable to open stream URL", Toast.LENGTH_SHORT).show() }
+        miniTitle.text = song.title
+        miniArtist.text = "ONLINE STREAM"
+        miniArt.setImageBitmap(makeFallbackArt(song.title))
+        startServiceCommand(MusicPlaybackService.ACTION_PLAY, serviceQueueIntent(0, listOf(song)))
+        miniPlay.text = "Ⅱ"
+        Toast.makeText(this, "Connecting to stream…", Toast.LENGTH_SHORT).show()
     }
 }
 
