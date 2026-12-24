@@ -276,7 +276,7 @@ class MusicPlaybackService : Service() {
         queueIndex = index
         savedPosition = position.coerceAtLeast(0)
         playerPrepared = false
-        playWhenPrepared = false
+        playWhenPrepared = autoPlay
         releasePlayer()
         startAsForeground()
         val track = queue[index]
