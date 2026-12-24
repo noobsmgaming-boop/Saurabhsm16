@@ -691,9 +691,11 @@ class MainActivity : Activity() {
 
 
     private fun makeFallbackArt(seed: String): Bitmap {
-        // Use one of the bundled high-resolution monochrome music covers as the default
-        // artwork when a local audio file has no embedded album image.
+        // Cache the nine bundled covers so rendering a long library does not decode
+        // the same large PNG repeatedly on the UI thread.
         val artIndex = Math.floorMod(seed.hashCode(), 9) + 1
+        val cacheKey = "fallback:$artIndex"
+        artworkCache.get(cacheKey)?.let { return it }
         val assetName = String.format(java.util.Locale.US, "music_art/mono_%02d.png", artIndex)
         try {
             val options = BitmapFactory.Options().apply {
@@ -701,7 +703,10 @@ class MainActivity : Activity() {
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
             assets.open(assetName).use { stream ->
-                BitmapFactory.decodeStream(stream, null, options)?.let { return it }
+                BitmapFactory.decodeStream(stream, null, options)?.let {
+                    artworkCache.put(cacheKey, it)
+                    return it
+                }
             }
         } catch (_: Exception) {
             // Keep the lightweight generated cover as a safe fallback if an asset is unavailable.
@@ -732,6 +737,7 @@ class MainActivity : Activity() {
         paint.textSize = 24f
         paint.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         canvas.drawText("MUSIC  •  ${seed.take(18).uppercase()}", 256f, 450f, paint)
+        artworkCache.put(cacheKey, bitmap)
         return bitmap
     }
 
