@@ -441,39 +441,74 @@ class MainActivity : Activity() {
         if (!::list.isInitialized) return
         list.removeAllViews()
         val filtered = visibleSongs(query)
-        countView.text = "${filtered.size} TRACKS"
+        countView.text = "\${filtered.size} TRACKS"
         if (filtered.isEmpty()) {
-            val message = when (activeTab) {
-                "FAVORITES" -> "No favorites yet. Tap ♡ beside a song to save it."
-                else -> "No music found. Add audio files to your phone or try Online."
+            val empty = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(20), dp(30), dp(20), dp(30))
+                background = rounded(Color.rgb(20, 22, 31), 18, Color.rgb(42, 44, 56))
             }
-            list.addView(label(message, 13f, muted).apply { setPadding(dp(4), dp(24), dp(4), dp(24)) })
+            empty.addView(label("♫", 34f, gold, true))
+            val message = when (activeTab) {
+                "FAVORITES" -> "Your favorites will appear here."
+                else -> "No music found on this device yet."
+            }
+            empty.addView(label(message, 12f, muted).apply { setPadding(0, dp(10), 0, 0) })
+            list.addView(empty)
             return
         }
         filtered.forEachIndexed { pos, pair ->
             val index = pair.first
             val song = pair.second
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(2), dp(9), dp(2), dp(9)); setOnClickListener { playAt(index) }
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(9), dp(9), dp(9))
+                background = rounded(
+                    if (index == current) Color.rgb(43, 31, 39) else Color.rgb(20, 22, 31),
+                    17,
+                    if (index == current) Color.rgb(123, 73, 65) else Color.rgb(39, 42, 54)
+                )
+                setOnClickListener { playAt(index) }
             }
             val art = ImageView(this).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
-                background = gradient(intArrayOf(red, Color.rgb(46, 52, 70)), 12); clipToOutline = true
+                background = gradient(intArrayOf(red, Color.rgb(46, 52, 70)), 13)
+                clipToOutline = true
             }
             showAlbumArt(song, art)
-            row.addView(art, params(dp(54), dp(54)))
-            val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(6), 0); layoutParams = params(0, -2, 1f) }
-            info.addView(label(song.title, 13f, if (index == current) gold else white, true))
-            info.addView(label(song.artist, 11f, muted).apply { setPadding(0, dp(5), 0, 0) })
-            row.addView(info)
-            row.addView(label(if (favorites.contains(song.uri.toString())) "♥" else "♡", 21f, if (favorites.contains(song.uri.toString())) red else muted).apply {
-                gravity = Gravity.CENTER; setPadding(dp(8), dp(8), dp(8), dp(8))
+            card.addView(art, params(dp(58), dp(58)))
+            val info = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), dp(2), dp(4), dp(2))
+                layoutParams = params(0, -2, 1f)
+            }
+            info.addView(label(song.title, 13f, if (index == current) gold else white, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            info.addView(label(song.artist, 10f, muted).apply { setPadding(0, dp(5), 0, 0); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            if (index == current) {
+                info.addView(label("NOW PLAYING", 8f, gold, true).apply { setPadding(0, dp(5), 0, 0); letterSpacing = .12f })
+            }
+            card.addView(info)
+            card.addView(TextView(this).apply {
+                text = if (favorites.contains(song.uri.toString())) "♥" else "♡"
+                textSize = 20f
+                gravity = Gravity.CENTER
+                setTextColor(if (favorites.contains(song.uri.toString())) red else muted)
+                setPadding(dp(7), dp(8), dp(7), dp(8))
                 setOnClickListener { toggleFavorite(song); renderSongs(searchInput.text.toString()) }
             })
-            row.addView(label("•••", 16f, muted).apply { setPadding(dp(8), dp(8), 0, dp(8)); setOnClickListener { showSongOptions(index) } })
-            list.addView(row)
-            if (pos < filtered.lastIndex) list.addView(View(this).apply { setBackgroundColor(line) }, params(-1, dp(1)))
+            card.addView(TextView(this).apply {
+                text = "•••"
+                textSize = 15f
+                gravity = Gravity.CENTER
+                setTextColor(muted)
+                setPadding(dp(7), dp(8), dp(4), dp(8))
+                setOnClickListener { showSongOptions(index) }
+            })
+            val lp = params(-1, -2)
+            lp.bottomMargin = dp(9)
+            list.addView(card, lp)
         }
     }
 
