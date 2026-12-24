@@ -59,13 +59,13 @@ class MainActivity : Activity() {
     private val favorites = mutableSetOf<String>()
     private val upNext = mutableListOf<Int>()
     private var playbackVolume = 0.85f
-    private var player: MediaPlayer? = null
+    private val player: MediaPlayer? get() = MusicPlaybackService.instance?.currentPlayer
     private var mediaSession: MediaSessionCompat? = null
-    private var equalizer: Equalizer? = null
+    private val equalizer: Equalizer? get() = MusicPlaybackService.instance?.equalizer
+    private var repeatMode = 0
     private var current = -1
     private var activeTab = "HOME"
     private var shuffle = false
-    private var repeat = false
     private var sleepEnd = 0L
     private val handler = Handler(Looper.getMainLooper())
     // Read embedded album artwork away from the UI thread and reuse decoded bitmaps.
@@ -202,7 +202,6 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         handler.removeCallbacks(progressTick)
         if (instance === this) instance = null
-        equalizer?.release()
         artworkExecutor.shutdownNow()
         // Keep the current audio alive while the activity is recreated or backgrounded.
         super.onDestroy()
@@ -604,33 +603,43 @@ class MainActivity : Activity() {
         }.show()
     }
 
+    private fun startServiceCommand(action: String, configure: (Intent.() -> Unit)? = null) {
+        val intent = Intent(this, MusicPlaybackService::class.java).setAction(action)
+        configure?.invoke(intent)
+        try {
+            if (MusicPlaybackService.instance == null && (action == MusicPlaybackService.ACTION_PLAY || action == MusicPlaybackService.ACTION_RESTORE)) {
+                androidx.core.content.ContextCompat.startForegroundService(this, intent)
+            } else {
+                startService(intent)
+            }
+        } catch (_: Exception) {
+            Toast.makeText(this, "Playback service could not start", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun serviceQueueIntent(startIndex: Int, items: List<Song> = songs): (Intent.() -> Unit) = {
+        putStringArrayListExtra(MusicPlaybackService.EXTRA_URIS, ArrayList(items.map { it.uri.toString() }))
+        putStringArrayListExtra(MusicPlaybackService.EXTRA_TITLES, ArrayList(items.map { it.title }))
+        putStringArrayListExtra(MusicPlaybackService.EXTRA_ARTISTS, ArrayList(items.map { it.artist }))
+        putIntegerArrayListExtra(MusicPlaybackService.EXTRA_INDICES, ArrayList(items.map { song -> songs.indexOfFirst { it.uri == song.uri } }))
+        putExtra(MusicPlaybackService.EXTRA_START_INDEX, startIndex)
+        putExtra(MusicPlaybackService.EXTRA_VOLUME, playbackVolume)
+        putExtra(MusicPlaybackService.EXTRA_SHUFFLE, shuffle)
+        putExtra(MusicPlaybackService.EXTRA_REPEAT, repeatMode)
+    }
+
     private fun playAt(index: Int) {
         if (index !in songs.indices) return
-        player?.release(); player = null
-        equalizer?.release(); equalizer = null
         current = index
         upNext.remove(index)
         val song = songs[index]
-        miniTitle.text = song.title; miniArtist.text = song.artist
+        miniTitle.text = song.title
+        miniArtist.text = song.artist
         showAlbumArt(song, miniArt)
         renderSongs(searchInput.text.toString())
-        try {
-            player = MediaPlayer().apply {
-                setAudioStreamType(AudioManager.STREAM_MUSIC)
-                setVolume(playbackVolume, playbackVolume)
-                setDataSource(this@MainActivity, song.uri)
-                setOnPreparedListener { mp ->
-                    mp.start(); miniPlay.text = "Ⅱ"
-                    try { equalizer = Equalizer(0, mp.audioSessionId).apply { enabled = true } } catch (_: Exception) {}
-                    updateMediaSession(true)
-                    if (::nowTitle.isInitialized) updateNowPlaying()
-                }
-                setOnCompletionListener {
-                    if (repeat) playAt(current) else playNextTrack()
-                }
-                prepareAsync()
-            }
-        } catch (_: Exception) { Toast.makeText(this, "Unable to play this audio", Toast.LENGTH_SHORT).show() }
+        startServiceCommand(MusicPlaybackService.ACTION_PLAY, serviceQueueIntent(index))
+        miniPlay.text = "Ⅱ"
+        if (::nowTitle.isInitialized) updateNowPlaying()
     }
 
     private fun showAlbumArt(song: Song, target: ImageView) {
@@ -677,12 +686,14 @@ class MainActivity : Activity() {
     }
 
     private fun togglePlay() {
-        val p = player
-        if (p == null) { if (songs.isNotEmpty()) playAt(0); return }
-        try {
-            if (p.isPlaying) { p.pause(); miniPlay.text = "▶"; if (::nowPlay.isInitialized) nowPlay.text = "▶"; updateMediaSession(false) }
-            else { p.start(); miniPlay.text = "Ⅱ"; if (::nowPlay.isInitialized) nowPlay.text = "Ⅱ"; updateMediaSession(true) }
-        } catch (_: Exception) {}
+        if (player == null && current < 0) {
+            if (songs.isNotEmpty()) playAt(0) else startServiceCommand(MusicPlaybackService.ACTION_RESTORE)
+            return
+        }
+        startServiceCommand(MusicPlaybackService.ACTION_TOGGLE)
+        val playing = player?.isPlaying == true
+        miniPlay.text = if (playing) "Ⅱ" else "▶"
+        if (::nowPlay.isInitialized) nowPlay.text = if (playing) "Ⅱ" else "▶"
     }
 
     private fun showNowPlaying() {
@@ -757,6 +768,10 @@ class MainActivity : Activity() {
         val controls = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(4)) }
         controls.addView(control("⤨", 21f, if (shuffle) gold else muted) {
             shuffle = !shuffle
+            startServiceCommand(MusicPlaybackService.ACTION_MODES) {
+                putExtra(MusicPlaybackService.EXTRA_SHUFFLE, shuffle)
+                putExtra(MusicPlaybackService.EXTRA_REPEAT, repeatMode)
+            }
             Toast.makeText(this@MainActivity, if (shuffle) "Shuffle on" else "Shuffle off", Toast.LENGTH_SHORT).show()
         })
         controls.addView(control("⏮", 25f, white) { if (current > 0) playAt(current - 1) })
@@ -766,9 +781,13 @@ class MainActivity : Activity() {
         val playParams = params(dp(62), dp(62)).apply { setMargins(dp(17), 0, dp(17), 0) }
         controls.addView(nowPlay, playParams)
         controls.addView(control("⏭", 25f, white) { playNextTrack() })
-        controls.addView(control("↻", 21f, if (repeat) gold else muted) {
-            repeat = !repeat
-            Toast.makeText(this@MainActivity, if (repeat) "Repeat one on" else "Repeat off", Toast.LENGTH_SHORT).show()
+        controls.addView(control("↻", 21f, if (repeatMode > 0) gold else muted) {
+            repeatMode = (repeatMode + 1) % 3
+            startServiceCommand(MusicPlaybackService.ACTION_MODES) {
+                putExtra(MusicPlaybackService.EXTRA_SHUFFLE, shuffle)
+                putExtra(MusicPlaybackService.EXTRA_REPEAT, repeatMode)
+            }
+            Toast.makeText(this@MainActivity, listOf("Repeat off", "Repeat one", "Repeat all")[repeatMode], Toast.LENGTH_SHORT).show()
         })
         page.addView(controls)
 
@@ -784,7 +803,10 @@ class MainActivity : Activity() {
         volumeRow.addView(label("🔊", 13f, muted))
         volumeSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar?, p: Int, user: Boolean) {
-                if (user) { playbackVolume = p / 100f; player?.setVolume(playbackVolume, playbackVolume) }
+                if (user) {
+                    playbackVolume = p / 100f
+                    startServiceCommand(MusicPlaybackService.ACTION_VOLUME) { putExtra(MusicPlaybackService.EXTRA_VOLUME, playbackVolume) }
+                }
             }
             override fun onStartTrackingTouch(s: SeekBar?) {}
             override fun onStopTrackingTouch(s: SeekBar?) {}
@@ -901,70 +923,26 @@ class MainActivity : Activity() {
         return bitmap
     }
 
+    // Playback MediaSession and notification are owned by MusicPlaybackService.
     private fun setupMediaSession() {
-        if (Build.VERSION.SDK_INT >= 26) {
-            val channel = NotificationChannel(notificationChannel, "Music playback", NotificationManager.IMPORTANCE_LOW)
-            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-        }
-        mediaSession = MediaSessionCompat(this, "SaurabhMusic").apply {
-            setCallback(object : MediaSessionCompat.Callback() {
-                override fun onPlay() { runOnUiThread { togglePlay() } }
-                override fun onPause() { runOnUiThread { if (player?.isPlaying == true) togglePlay() } }
-                override fun onSkipToNext() { runOnUiThread { if (current < songs.lastIndex) playAt(current + 1) } }
-                override fun onSkipToPrevious() { runOnUiThread { if (current > 0) playAt(current - 1) } }
-            })
-            isActive = true
-        }
+        // The service is started on demand when the user selects a track.
     }
 
     private fun updateMediaSession(playing: Boolean, titleOverride: String? = null, artistOverride: String? = null) {
-        val title = titleOverride ?: songs.getOrNull(current)?.title ?: miniTitle.text.toString()
-        val artist = artistOverride ?: songs.getOrNull(current)?.artist ?: miniArtist.text.toString()
-        // Never extract embedded artwork synchronously here: this method runs on the UI thread.
-        val currentSong = songs.getOrNull(current)
-        val art = currentSong?.let { artworkCache.get(it.uri.toString()) } ?: makeFallbackArt(title)
-        mediaSession?.setMetadata(MediaMetadataCompat.Builder()
-            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
-            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist)
-            .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, art)
-            .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, player?.duration?.toLong() ?: 0L)
-            .build())
-        val actions = PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or PlaybackStateCompat.ACTION_PLAY_PAUSE or PlaybackStateCompat.ACTION_SKIP_TO_NEXT or PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS
-        mediaSession?.setPlaybackState(PlaybackStateCompat.Builder()
-            .setActions(actions)
-            .setState(if (playing) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED, player?.currentPosition?.toLong() ?: 0L, if (playing) 1f else 0f)
-            .build())
-        mediaSession?.isActive = true
-        showPlaybackNotification(title, artist, art, playing)
+        // The service publishes the authoritative playback state and notification.
+        miniPlay.text = if (playing) "Ⅱ" else "▶"
+        if (::nowPlay.isInitialized) nowPlay.text = miniPlay.text
     }
 
     private fun showPlaybackNotification(title: String, artist: String, art: Bitmap, playing: Boolean) {
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
-        fun action(action: String, request: Int): PendingIntent {
-            val intent = Intent(this, MusicControlReceiver::class.java).setAction(action)
-            return PendingIntent.getBroadcast(this, request, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        }
-        val notification = NotificationCompat.Builder(this, notificationChannel)
-            .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle(title)
-            .setContentText(artist)
-            .setLargeIcon(art)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setOnlyAlertOnce(true)
-            .setOngoing(playing)
-            .addAction(android.R.drawable.ic_media_previous, "Previous", action("com.saurabh.musicplayer.PREVIOUS", 1))
-            .addAction(if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play, if (playing) "Pause" else "Play", action("com.saurabh.musicplayer.PLAY_PAUSE", 2))
-            .addAction(android.R.drawable.ic_media_next, "Next", action("com.saurabh.musicplayer.NEXT", 3))
-            .setStyle(MediaStyle().setMediaSession(mediaSession?.sessionToken).setShowActionsInCompactView(0, 1, 2))
-            .build()
-        NotificationManagerCompat.from(this).notify(77, notification)
+        // Notification is generated by the foreground playback service.
     }
 
     fun handleNotificationAction(action: String?) {
         when (action) {
-            "com.saurabh.musicplayer.PREVIOUS" -> if (current > 0) playAt(current - 1)
-            "com.saurabh.musicplayer.NEXT" -> if (current < songs.lastIndex) playAt(current + 1)
-            "com.saurabh.musicplayer.PLAY_PAUSE" -> togglePlay()
+            "com.saurabh.musicplayer.PREVIOUS" -> startServiceCommand(MusicPlaybackService.ACTION_PREVIOUS)
+            "com.saurabh.musicplayer.NEXT" -> startServiceCommand(MusicPlaybackService.ACTION_NEXT)
+            "com.saurabh.musicplayer.PLAY_PAUSE" -> startServiceCommand(MusicPlaybackService.ACTION_TOGGLE)
         }
     }
 
@@ -1199,19 +1177,13 @@ class MainActivity : Activity() {
     }
 
     private fun playOnline(song: Song) {
-        player?.release(); player = null; equalizer?.release(); equalizer = null
         current = -1
-        miniTitle.text = song.title; miniArtist.text = "ONLINE STREAM"; miniArt.setImageBitmap(makeFallbackArt(song.title))
-        try {
-            player = MediaPlayer().apply {
-                setAudioStreamType(AudioManager.STREAM_MUSIC)
-                setVolume(playbackVolume, playbackVolume)
-                setDataSource(song.uri.toString())
-                setOnPreparedListener { it.start(); miniPlay.text = "Ⅱ"; updateMediaSession(true, song.title, song.artist); Toast.makeText(this@MainActivity, "Streaming started", Toast.LENGTH_SHORT).show() }
-                setOnErrorListener { _, _, _ -> Toast.makeText(this@MainActivity, "This stream could not be played", Toast.LENGTH_LONG).show(); true }
-                prepareAsync()
-            }
-        } catch (_: Exception) { Toast.makeText(this, "Unable to open stream URL", Toast.LENGTH_SHORT).show() }
+        miniTitle.text = song.title
+        miniArtist.text = "ONLINE STREAM"
+        miniArt.setImageBitmap(makeFallbackArt(song.title))
+        startServiceCommand(MusicPlaybackService.ACTION_PLAY, serviceQueueIntent(0, listOf(song)))
+        miniPlay.text = "Ⅱ"
+        Toast.makeText(this, "Connecting to stream…", Toast.LENGTH_SHORT).show()
     }
 }
 
