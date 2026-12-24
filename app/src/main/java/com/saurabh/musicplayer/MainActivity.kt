@@ -44,6 +44,8 @@ import android.view.Window
 import android.view.inputmethod.InputMethodManager
 import android.content.Context
 import android.widget.*
+import android.util.LruCache
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.net.HttpURLConnection
 import java.net.URL
@@ -64,6 +66,11 @@ class MainActivity : Activity() {
     private var repeat = false
     private var sleepEnd = 0L
     private val handler = Handler(Looper.getMainLooper())
+    // Read embedded album artwork away from the UI thread and reuse decoded bitmaps.
+    private val artworkExecutor = Executors.newSingleThreadExecutor()
+    private val artworkCache = object : LruCache<String, Bitmap>(12 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
+    }
     private lateinit var root: LinearLayout
     private lateinit var list: LinearLayout
     private lateinit var countView: TextView
@@ -137,6 +144,7 @@ class MainActivity : Activity() {
         handler.removeCallbacks(progressTick)
         if (instance === this) instance = null
         equalizer?.release()
+        artworkExecutor.shutdownNow()
         // Keep the current audio alive while the activity is recreated or backgrounded.
         super.onDestroy()
     }
@@ -567,14 +575,46 @@ class MainActivity : Activity() {
     }
 
     private fun showAlbumArt(song: Song, target: ImageView) {
+        val key = song.uri.toString()
+        target.tag = key
+        val cached = artworkCache.get(key)
+        if (cached != null) {
+            target.setImageBitmap(cached)
+            return
+        }
+        target.setImageBitmap(makeFallbackArt(song.title))
         try {
-            val retriever = MediaMetadataRetriever()
-            retriever.setDataSource(this, song.uri)
-            val bytes = retriever.embeddedPicture
-            retriever.release()
-            if (bytes != null) target.setImageBitmap(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
-            else target.setImageBitmap(makeFallbackArt(song.title))
-        } catch (_: Exception) { target.setImageBitmap(makeFallbackArt(song.title)) }
+            artworkExecutor.execute {
+                var bitmap: Bitmap? = null
+                var retriever: MediaMetadataRetriever? = null
+                try {
+                    retriever = MediaMetadataRetriever()
+                    retriever.setDataSource(this, song.uri)
+                    val bytes = retriever.embeddedPicture
+                    if (bytes != null) {
+                        val options = BitmapFactory.Options().apply {
+                            inJustDecodeBounds = true
+                        }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+                        options.inSampleSize = if (options.outWidth > 512 || options.outHeight > 512) 2 else 1
+                        options.inJustDecodeBounds = false
+                        bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    try { retriever?.release() } catch (_: Exception) {}
+                }
+                val loaded = bitmap
+                if (loaded != null) artworkCache.put(key, loaded)
+                handler.post {
+                    if (!isFinishing && !isDestroyed && target.tag == key) {
+                        target.setImageBitmap(loaded ?: makeFallbackArt(song.title))
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // Executor may be shutting down while the Activity is closing.
+        }
     }
 
     private fun togglePlay() {
@@ -714,15 +754,9 @@ class MainActivity : Activity() {
     private fun updateMediaSession(playing: Boolean, titleOverride: String? = null, artistOverride: String? = null) {
         val title = titleOverride ?: songs.getOrNull(current)?.title ?: miniTitle.text.toString()
         val artist = artistOverride ?: songs.getOrNull(current)?.artist ?: miniArtist.text.toString()
-        val art = if (current in songs.indices) {
-            try {
-                val retriever = MediaMetadataRetriever()
-                retriever.setDataSource(this, songs[current].uri)
-                val bytes = retriever.embeddedPicture
-                retriever.release()
-                if (bytes != null) BitmapFactory.decodeByteArray(bytes, 0, bytes.size) else makeFallbackArt(title)
-            } catch (_: Exception) { makeFallbackArt(title) }
-        } else makeFallbackArt(title)
+        // Never extract embedded artwork synchronously here: this method runs on the UI thread.
+        val currentSong = songs.getOrNull(current)
+        val art = currentSong?.let { artworkCache.get(it.uri.toString()) } ?: makeFallbackArt(title)
         mediaSession?.setMetadata(MediaMetadataCompat.Builder()
             .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
             .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist)
