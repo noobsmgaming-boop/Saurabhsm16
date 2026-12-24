@@ -41,6 +41,7 @@ class MusicPlaybackService : Service() {
         const val ACTION_SEEK = "com.saurabh.musicplayer.service.SEEK"
         const val ACTION_VOLUME = "com.saurabh.musicplayer.service.VOLUME"
         const val ACTION_MODES = "com.saurabh.musicplayer.service.MODES"
+        const val ACTION_QUEUE = "com.saurabh.musicplayer.service.QUEUE"
         const val ACTION_STOP = "com.saurabh.musicplayer.service.STOP"
         const val BROADCAST_STATE = "com.saurabh.musicplayer.PLAYBACK_STATE"
         const val EXTRA_URIS = "queue_uris"
@@ -156,6 +157,7 @@ class MusicPlaybackService : Service() {
                 if (queue.isNotEmpty()) playTrack(queueIndex, true, 0)
             }
             ACTION_RESTORE -> restorePausedState()
+            ACTION_QUEUE -> updateQueue(intent)
             ACTION_TOGGLE -> if (player?.isPlaying == true) pausePlayer() else requestFocusAndPlay()
             ACTION_PAUSE -> pausePlayer()
             ACTION_NEXT -> skipNext()
@@ -174,6 +176,14 @@ class MusicPlaybackService : Service() {
             ACTION_STOP -> stopPlayback()
         }
         return START_STICKY
+    }
+
+    private fun updateQueue(intent: Intent) {
+        val currentUri = queue.getOrNull(queueIndex)?.uri
+        readQueue(intent)
+        queueIndex = queue.indexOfFirst { it.uri == currentUri }.let { if (it >= 0) it else 0 }
+        persistState()
+        updateSessionAndNotification(player?.isPlaying == true)
     }
 
     private fun readQueue(intent: Intent) {
@@ -261,6 +271,7 @@ class MusicPlaybackService : Service() {
                 setAudioAttributes(AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                setWakeMode(this@MusicPlaybackService, android.os.PowerManager.PARTIAL_WAKE_LOCK)
                 setVolume(volume, volume)
                 setDataSource(this@MusicPlaybackService, Uri.parse(track.uri))
                 setOnPreparedListener { mp ->
