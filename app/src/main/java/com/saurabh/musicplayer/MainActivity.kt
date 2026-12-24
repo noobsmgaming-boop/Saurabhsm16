@@ -359,5 +359,4 @@ class MainActivity : Activity() {
         if (p.isPlaying) { p.pause(); miniPlay.text = "▶" }
         else { p.start(); miniPlay.text = "Ⅱ" }
     }
-
-
+}
