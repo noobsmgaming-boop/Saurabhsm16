@@ -161,8 +161,10 @@ class MainActivity : Activity() {
             for (i in 0 until clip.itemCount) picked.add(clip.getItemAt(i).uri)
         }
         data.data?.let { if (it !in picked) picked.add(it) }
+        val imported = try { JSONArray(getSharedPreferences("saurabh_music", MODE_PRIVATE).getString("imported_uris", "[]")) } catch (_: Exception) { JSONArray() }
         picked.forEach { uri ->
             try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+            if ((0 until imported.length()).none { imported.optString(it) == uri.toString() }) imported.put(uri.toString())
             val name = try {
                 contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
                     if (c.moveToFirst()) c.getString(0) else null
@@ -171,6 +173,7 @@ class MainActivity : Activity() {
             val title = name?.substringBeforeLast('.')?.takeIf { it.isNotBlank() } ?: "Imported audio"
             if (songs.none { it.uri == uri }) songs.add(Song(title, "Local file", uri))
         }
+        getSharedPreferences("saurabh_music", MODE_PRIVATE).edit().putString("imported_uris", imported.toString()).apply()
         renderSongs(searchInput.text.toString())
         Toast.makeText(this, if (picked.isEmpty()) "No audio selected" else "${picked.size} audio file(s) added", Toast.LENGTH_SHORT).show()
     }
@@ -564,8 +567,36 @@ class MainActivity : Activity() {
                     }
                 }
             } catch (_: Exception) {
-                // Keep the app responsive if a device's MediaStore provider rejects optional metadata columns.
+                // Fall back to core columns on older MediaStore providers.
+                try {
+                    val basic = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST)
+                    contentResolver.query(collection, basic, "${MediaStore.Audio.Media.IS_MUSIC} != 0", null,
+                        "${MediaStore.Audio.Media.DATE_ADDED} DESC")?.use { c ->
+                        val idCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                        val titleCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                        val artistCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                        while (c.moveToNext()) {
+                            val id = c.getLong(idCol)
+                            loaded.add(Song(c.getString(titleCol) ?: "Unknown track",
+                                c.getString(artistCol) ?: "Unknown artist",
+                                ContentUris.withAppendedId(collection, id)))
+                        }
+                    }
+                } catch (_: Exception) {}
             }
+            // Re-add audio files explicitly imported through the document picker.
+            try {
+                val imported = JSONArray(getSharedPreferences("saurabh_music", MODE_PRIVATE).getString("imported_uris", "[]"))
+                for (i in 0 until imported.length()) {
+                    val uri = Uri.parse(imported.optString(i))
+                    if (loaded.none { it.uri == uri }) {
+                        val name = contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                            if (c.moveToFirst()) c.getString(0) else null
+                        }
+                        loaded.add(Song(name?.substringBeforeLast('.') ?: "Imported audio", "Local file", uri, false, "Imported", "Device files"))
+                    }
+                }
+            } catch (_: Exception) {}
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 songs.clear()
