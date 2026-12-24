@@ -107,8 +107,9 @@ class MusicPlaybackService : Service() {
                 abandonAudioFocus()
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                resumeOnFocusGain = player?.isPlaying == true
+                val shouldResume = player?.isPlaying == true
                 pausePlayer()
+                resumeOnFocusGain = shouldResume
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                 if (player?.isPlaying == true) player?.setVolume(volume * 0.22f, volume * 0.22f)
@@ -118,7 +119,7 @@ class MusicPlaybackService : Service() {
 
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) pausePlayer()
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) pausePlayer(true)
         }
     }
 
@@ -158,8 +159,8 @@ class MusicPlaybackService : Service() {
             }
             ACTION_RESTORE -> restorePausedState()
             ACTION_QUEUE -> updateQueue(intent)
-            ACTION_TOGGLE -> if (player?.isPlaying == true) pausePlayer() else requestFocusAndPlay()
-            ACTION_PAUSE -> pausePlayer()
+            ACTION_TOGGLE -> if (player?.isPlaying == true) pausePlayer(true) else requestFocusAndPlay()
+            ACTION_PAUSE -> pausePlayer(true)
             ACTION_NEXT -> skipNext()
             ACTION_PREVIOUS -> skipPrevious()
             ACTION_SEEK -> seekTo(intent.getIntExtra(EXTRA_POSITION, 0))
@@ -322,7 +323,7 @@ class MusicPlaybackService : Service() {
         }
     }
 
-    private fun pausePlayer() {
+    private fun pausePlayer(abandonFocus: Boolean = false) {
         try { if (player?.isPlaying == true) player?.pause() } catch (_: Exception) {}
         unregisterNoisyReceiver()
         resumeOnFocusGain = false
@@ -331,6 +332,7 @@ class MusicPlaybackService : Service() {
         publishState(false)
         progressHandler.removeCallbacks(progressSaver)
         stopForegroundCompat(false)
+        if (abandonFocus) abandonAudioFocus()
     }
 
     private fun skipNext(fromCompletion: Boolean = false) {
@@ -369,7 +371,7 @@ class MusicPlaybackService : Service() {
     }
 
     private fun stopPlayback() {
-        pausePlayer()
+        pausePlayer(true)
         releasePlayer()
         abandonAudioFocus()
         mediaSession?.isActive = false
