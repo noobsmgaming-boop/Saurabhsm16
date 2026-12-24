@@ -2,38 +2,48 @@ package com.saurabh.musicplayer
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.Dialog
 import android.content.ContentUris
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
+import android.media.audiofx.Equalizer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.Window
+import android.view.inputmethod.InputMethodManager
+import android.content.Context
 import android.widget.*
+import java.util.concurrent.TimeUnit
 
-data class Song(val title: String, val artist: String, val uri: Uri)
+data class Song(val title: String, val artist: String, val uri: Uri, val online: Boolean = false)
 
 class MainActivity : Activity() {
     private val songs = mutableListOf<Song>()
+    private val favorites = mutableSetOf<String>()
     private var player: MediaPlayer? = null
+    private var equalizer: Equalizer? = null
     private var current = -1
-    private lateinit var titleView: TextView
-    private lateinit var artistView: TextView
-    private lateinit var playButton: TextView
-    private lateinit var seek: SeekBar
-    private lateinit var albumArtView: ImageView
+    private var activeTab = "HOME"
+    private var shuffle = false
+    private var repeat = false
+    private var sleepEnd = 0L
+    private val handler = Handler(Looper.getMainLooper())
+    private lateinit var root: LinearLayout
     private lateinit var list: LinearLayout
     private lateinit var countView: TextView
     private lateinit var searchInput: EditText
@@ -41,166 +51,161 @@ class MainActivity : Activity() {
     private lateinit var miniArtist: TextView
     private lateinit var miniArt: ImageView
     private lateinit var miniPlay: TextView
+    private lateinit var nowProgress: SeekBar
+    private lateinit var nowTime: TextView
+    private lateinit var nowDuration: TextView
+    private lateinit var nowPlay: TextView
+    private lateinit var nowCover: ImageView
+    private lateinit var nowTitle: TextView
+    private lateinit var nowArtist: TextView
 
-    private val bg = Color.rgb(248, 248, 250)
-    private val white = Color.WHITE
-    private val ink = Color.rgb(24, 24, 28)
-    private val muted = Color.rgb(132, 132, 140)
-    private val accent = Color.rgb(226, 35,  sixty())
-    private val line = Color.rgb(237, 237, 241)
+    private val bg = Color.rgb(8, 10, 16)
+    private val panel = Color.rgb(19, 22, 31)
+    private val panel2 = Color.rgb(28, 31, 42)
+    private val white = Color.rgb(246, 246, 249)
+    private val muted = Color.rgb(151, 157, 171)
+    private val gold = Color.rgb(239, 184, 74)
+    private val red = Color.rgb(191, 39, 48)
+    private val line = Color.rgb(43, 47, 59)
 
-    private fun sixty() = 60
+    private val progressTick = object : Runnable {
+        override fun run() {
+            val p = player
+            if (p != null && current >= 0) {
+                try {
+                    nowProgress.max = p.duration.coerceAtLeast(1)
+                    nowProgress.progress = p.currentPosition
+                    nowTime.text = clock(p.currentPosition)
+                    nowDuration.text = clock(p.duration)
+                } catch (_: Exception) {}
+            }
+            if (sleepEnd > 0L) {
+                val left = sleepEnd - System.currentTimeMillis()
+                if (left <= 0L) {
+                    player?.pause()
+                    miniPlay.text = "▶"
+                    nowPlay.text = "▶"
+                    sleepEnd = 0L
+                    Toast.makeText(this@MainActivity, "Sleep timer finished", Toast.LENGTH_SHORT).show()
+                }
+            }
+            handler.postDelayed(this, 500)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = bg
-        window.navigationBarColor = white
-        if (Build.VERSION.SDK_INT >= 29) {
-            window.isNavigationBarContrastEnforced = false
-            window.isStatusBarContrastEnforced = false
-        }
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-        buildUi()
+        window.navigationBarColor = bg
+        window.decorView.systemUiVisibility = 0
+        favorites.addAll(getSharedPreferences("avengers_music", MODE_PRIVATE).getStringSet("favorites", emptySet()) ?: emptySet())
+        buildHome()
         val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
         if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) loadSongs()
         else requestPermissions(arrayOf(permission), 41)
+        handler.post(progressTick)
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(progressTick)
+        equalizer?.release()
+        // Keep the current audio alive while the activity is recreated or backgrounded.
+        super.onDestroy()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 41 && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) loadSongs()
-        else Toast.makeText(this, "Music permission is needed", Toast.LENGTH_LONG).show()
+        else Toast.makeText(this, "Allow music access to scan songs", Toast.LENGTH_LONG).show()
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-    private fun rounded(color: Int, radius: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
+    private fun rounded(color: Int, radius: Int, stroke: Int = 0) = GradientDrawable().apply {
+        setColor(color); cornerRadius = dp(radius).toFloat()
+        if (stroke != 0) setStroke(dp(1), stroke)
+    }
     private fun gradient(colors: IntArray, radius: Int) = GradientDrawable(GradientDrawable.Orientation.TL_BR, colors).apply { cornerRadius = dp(radius).toFloat() }
-
     private fun label(value: String, size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
-        text = value
-        textSize = size
-        setTextColor(color)
-        includeFontPadding = false
+        text = value; textSize = size; setTextColor(color); includeFontPadding = false
         if (bold) typeface = Typeface.create("sans-serif", Typeface.BOLD)
     }
+    private fun params(w: Int, h: Int, weight: Float = 0f) = LinearLayout.LayoutParams(w, h, weight)
+    private fun clock(ms: Int): String {
+        val total = (ms / 1000).coerceAtLeast(0)
+        return String.format("%d:%02d", total / 60, total % 60)
+    }
 
-    private fun buildUi() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(bg)
-        }
-        val scroll = ScrollView(this).apply { clipToPadding = false; isFillViewport = false }
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(18), dp(22), dp(18))
-        }
+    private fun buildHome() {
+        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(bg) }
+        val scroll = ScrollView(this).apply { clipToPadding = false }
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(22), dp(20), dp(18)) }
 
-        val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; orientation = LinearLayout.HORIZONTAL }
-        val greeting = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
-        greeting.addView(label("SAURABH MUSIC", 10f, accent, true).apply { letterSpacing = .18f })
-        greeting.addView(label("Listen Now", 30f, ink, true).apply { setPadding(0, dp(5), 0, 0) })
-        top.addView(greeting)
+        val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = params(0, -2, 1f) }
+        brand.addView(label("STARK INDUSTRIES  •  AUDIO DIVISION", 9f, gold, true).apply { letterSpacing = .13f })
+        brand.addView(label("AVENGERS", 31f, white, true).apply { setPadding(0, dp(5), 0, 0); letterSpacing = .08f })
+        top.addView(brand)
         top.addView(TextView(this).apply {
-            text = "S"
-            textSize = 18f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setTextColor(white)
-            background = gradient(intArrayOf(Color.rgb(255, 105, 112), Color.rgb(207, 28, 69)), 30)
-        }, LinearLayout.LayoutParams(dp(44), dp(44)))
+            text = "A"; textSize = 22f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+            setTextColor(gold); background = rounded(panel2, 30, gold)
+        }, params(dp(48), dp(48)))
         content.addView(top)
 
         val hero = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(20), dp(20), dp(20))
-            background = gradient(intArrayOf(Color.rgb(255, 105, 112), Color.rgb(206, 28, 68), Color.rgb(116, 25, 68)), 24)
+            orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(20), dp(20), dp(20))
+            background = gradient(intArrayOf(Color.rgb(111, 23, 31), Color.rgb(39, 22, 29), Color.rgb(19, 22, 31)), 22)
         }
-        hero.addView(label("YOUR MUSIC. YOUR MOMENT.", 10f, Color.rgb(255, 229, 232), true).apply { letterSpacing = .12f })
-        hero.addView(label("A little more\nbeautiful.", 27f, white, true).apply { setPadding(0, dp(10), 0, dp(8)) })
-        hero.addView(label("All your favourite songs, in one place.", 12f, Color.rgb(255, 232, 235)))
-        val heroParams = LinearLayout.LayoutParams(-1, -2)
-        heroParams.topMargin = dp(22)
-        content.addView(hero, heroParams)
+        hero.addView(label("MARVEL-INSPIRED MUSIC EXPERIENCE", 9f, gold, true).apply { letterSpacing = .12f })
+        hero.addView(label("Assemble your\nsoundtrack.", 29f, white, true).apply { setPadding(0, dp(11), 0, dp(8)) })
+        hero.addView(label("Your songs. Your universe. One player.", 12f, Color.rgb(218, 211, 208)))
+        hero.addView(label("◈  IRON MAN     ◈  THOR     ◈  CAPTAIN AMERICA", 9f, gold, true).apply { setPadding(0, dp(20), 0, 0) })
+        val hp = params(-1, -2); hp.topMargin = dp(22); content.addView(hero, hp)
 
-        val searchWrap = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = rounded(white, 15)
-            setPadding(dp(14), 0, dp(14), 0)
-            elevation = dp(1).toFloat()
+        val search = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), 0, dp(14), 0)
+            background = rounded(panel, 15, line)
         }
-        searchWrap.addView(label("⌕", 25f, muted), LinearLayout.LayoutParams(dp(30), -2))
+        search.addView(label("⌕", 24f, gold), params(dp(30), -2))
         searchInput = EditText(this).apply {
-            hint = "Search songs, artists"
-            setHintTextColor(Color.rgb(160, 160, 168))
-            setTextColor(ink)
-            textSize = 14f
-            setSingleLine(true)
-            background = null
-            setPadding(dp(4), 0, 0, 0)
+            hint = "Search songs or artists"; setHintTextColor(muted); setTextColor(white)
+            textSize = 14f; setSingleLine(true); background = null; setPadding(dp(4), 0, 0, 0)
         }
-        searchWrap.addView(searchInput, LinearLayout.LayoutParams(0, dp(52), 1f))
-        val searchParams = LinearLayout.LayoutParams(-1, dp(54))
-        searchParams.topMargin = dp(18)
-        content.addView(searchWrap, searchParams)
+        search.addView(searchInput, params(0, dp(52), 1f))
+        val sp = params(-1, dp(54)); sp.topMargin = dp(19); content.addView(search, sp)
 
-        val section = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(26), 0, dp(13))
-        }
-        section.addView(label("Recently Added", 21f, ink, true), LinearLayout.LayoutParams(0, -2, 1f))
-        countView = label("0 SONGS", 10f, muted, true)
-        section.addView(countView)
+        val section = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(26), 0, dp(13)) }
+        section.addView(label("YOUR SOUNDTRACK", 17f, white, true), params(0, -2, 1f))
+        countView = label("0 TRACKS", 9f, gold, true); section.addView(countView)
         content.addView(section)
-
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(list)
         scroll.addView(content)
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(scroll, params(-1, 0, 1f))
 
-        val bottom = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(white)
-            setPadding(dp(14), dp(8), dp(14), dp(7))
-            elevation = dp(12).toFloat()
-        }
+        val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(13), dp(9), dp(13), dp(7)); setBackgroundColor(panel) }
         val mini = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(9), dp(7), dp(10), dp(7))
-            background = rounded(Color.rgb(247, 237, 239), 14)
-            setOnClickListener { if (current >= 0) showNowPlaying() }
+            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(7), dp(8), dp(7))
+            background = rounded(panel2, 14, line); setOnClickListener { if (current >= 0) showNowPlaying() }
         }
-        miniArt = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; background = gradient(intArrayOf(255, 90, 111), 10); clipToOutline = true }
-        mini.addView(miniArt, LinearLayout.LayoutParams(dp(42), dp(42)))
-        val miniInfo = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, dp(8), 0); layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
-        miniTitle = label("Choose a song", 13f, ink, true)
-        miniArtist = label("Your music library", 11f, muted)
-        miniInfo.addView(miniTitle)
-        miniInfo.addView(miniArtist.apply { setPadding(0, dp(4), 0, 0) })
-        mini.addView(miniInfo)
-        miniPlay = TextView(this).apply {
-            text = "▶"
-            textSize = 19f
-            gravity = Gravity.CENTER
-            setTextColor(accent)
-            setOnClickListener { togglePlay() }
-        }
-        mini.addView(miniPlay, LinearLayout.LayoutParams(dp(42), dp(42)))
-        bottom.addView(mini, LinearLayout.LayoutParams(-1, -2))
+        miniArt = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; background = gradient(intArrayOf(red, gold), 10); clipToOutline = true }
+        mini.addView(miniArt, params(dp(43), dp(43)))
+        val mi = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, dp(6), 0); layoutParams = params(0, -2, 1f) }
+        miniTitle = label("Choose your first track", 12f, white, true)
+        miniArtist = label("AVENGERS AUDIO", 10f, muted)
+        mi.addView(miniTitle); mi.addView(miniArtist.apply { setPadding(0, dp(4), 0, 0) })
+        mini.addView(mi)
+        miniPlay = label("▶", 20f, gold, true).apply { gravity = Gravity.CENTER; setOnClickListener { togglePlay() } }
+        mini.addView(miniPlay, params(dp(42), dp(42)))
+        bottom.addView(mini, params(-1, -2))
 
-        val nav = LinearLayout(this).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(10), 0, 0)
-        }
-        nav.addView(navItem("♫", "Listen", true), LinearLayout.LayoutParams(0, dp(43), 1f))
-        nav.addView(navItem("◉", "Browse", false), LinearLayout.LayoutParams(0, dp(43), 1f))
-        nav.addView(navItem("▤", "Library", false), LinearLayout.LayoutParams(0, dp(43), 1f))
+        val nav = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, dp(9), 0, 0) }
+        nav.addView(navItem("⌂", "Home", "HOME"), params(0, dp(43), 1f))
+        nav.addView(navItem("♡", "Favorites", "FAVORITES"), params(0, dp(43), 1f))
+        nav.addView(navItem("☷", "Library", "LIBRARY"), params(0, dp(43), 1f))
+        nav.addView(navItem("＋", "Online", "ONLINE"), params(0, dp(43), 1f))
         bottom.addView(nav)
         root.addView(bottom)
         setContentView(root)
-
         searchInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { renderSongs(s?.toString().orEmpty()) }
@@ -208,11 +213,24 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun navItem(symbol: String, name: String, selected: Boolean) = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        gravity = Gravity.CENTER
-        addView(label(symbol, 19f, if (selected) accent else muted, true))
-        addView(label(name, 9f, if (selected) accent else muted, selected).apply { setPadding(0, dp(3), 0, 0) })
+    private fun navItem(symbol: String, name: String, tab: String) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+        val selected = activeTab == tab
+        addView(label(symbol, 19f, if (selected) gold else muted, true))
+        addView(label(name, 9f, if (selected) gold else muted, selected).apply { setPadding(0, dp(3), 0, 0) })
+        setOnClickListener {
+            activeTab = tab
+            if (tab == "ONLINE") showOnlineDialog() else renderSongs(searchInput.text.toString())
+            rebuildNav()
+        }
+    }
+
+    private fun rebuildNav() {
+        // Keep tab selection reflected in the bottom bar by rebuilding the lightweight screen.
+        val query = searchInput.text.toString()
+        buildHome()
+        searchInput.setText(query)
+        renderSongs(query)
     }
 
     private fun loadSongs() {
@@ -225,68 +243,109 @@ class MainActivity : Activity() {
             val artistCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
             while (c.moveToNext()) {
                 val id = c.getLong(idCol)
-                songs.add(Song(c.getString(titleCol) ?: "Unknown", c.getString(artistCol) ?: "Unknown artist", ContentUris.withAppendedId(collection, id)))
+                songs.add(Song(c.getString(titleCol) ?: "Unknown track", c.getString(artistCol) ?: "Unknown artist", ContentUris.withAppendedId(collection, id)))
             }
         }
         renderSongs(searchInput.text.toString())
     }
 
+    private fun visibleSongs(query: String): List<Pair<Int, Song>> {
+        val source = when (activeTab) {
+            "FAVORITES" -> songs.withIndex().filter { favorites.contains(it.value.uri.toString()) }
+            "LIBRARY" -> songs.withIndex().toList()
+            else -> songs.withIndex().toList()
+        }
+        return source.filter { it.value.title.contains(query, true) || it.value.artist.contains(query, true) }
+            .map { it.index to it.value }
+    }
+
     private fun renderSongs(query: String) {
+        if (!::list.isInitialized) return
         list.removeAllViews()
-        val filtered = songs.withIndex().filter { it.value.title.contains(query, true) || it.value.artist.contains(query, true) }
-        countView.text = "${filtered.size} SONGS"
+        val filtered = visibleSongs(query)
+        countView.text = "${filtered.size} TRACKS"
         if (filtered.isEmpty()) {
-            list.addView(label(if (songs.isEmpty()) "No music found. Add audio files to your phone." else "No matching songs found.", 13f, muted).apply { setPadding(dp(4), dp(24), dp(4), dp(24)) })
+            val message = when (activeTab) {
+                "FAVORITES" -> "No favorites yet. Tap ♡ beside a song to save it."
+                else -> "No music found. Add audio files to your phone or try Online."
+            }
+            list.addView(label(message, 13f, muted).apply { setPadding(dp(4), dp(24), dp(4), dp(24)) })
             return
         }
-        filtered.forEachIndexed { position, indexed ->
-            val song = indexed.value
+        filtered.forEachIndexed { pos, pair ->
+            val index = pair.first
+            val song = pair.second
             val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(2), dp(9), dp(2), dp(9))
-                setOnClickListener { playAt(indexed.index) }
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(2), dp(9), dp(2), dp(9)); setOnClickListener { playAt(index) }
             }
             val art = ImageView(this).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
-                background = gradient(intArrayOf(Color.rgb(255, 111, 122), Color.rgb(138, 42, 80)), 12)
-                clipToOutline = true
-                setImageResource(android.R.drawable.ic_media_play)
-                setColorFilter(white)
+                background = gradient(intArrayOf(red, Color.rgb(46, 52, 70)), 12); clipToOutline = true
             }
-            row.addView(art, LinearLayout.LayoutParams(dp(52), dp(52)))
-            val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(13), 0, dp(8), 0); layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
-            info.addView(label(song.title, 14f, if (indexed.index == current) accent else ink, true))
-            info.addView(label(song.artist, 12f, muted).apply { setPadding(0, dp(5), 0, 0) })
+            showAlbumArt(song, art)
+            row.addView(art, params(dp(54), dp(54)))
+            val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(6), 0); layoutParams = params(0, -2, 1f) }
+            info.addView(label(song.title, 13f, if (index == current) gold else white, true))
+            info.addView(label(song.artist, 11f, muted).apply { setPadding(0, dp(5), 0, 0) })
             row.addView(info)
-            row.addView(label(if (indexed.index == current && player?.isPlaying == true) "♫" else "···", 17f, if (indexed.index == current) accent else muted).apply { gravity = Gravity.CENTER; setPadding(dp(8), 0, dp(4), 0) })
+            row.addView(label(if (favorites.contains(song.uri.toString())) "♥" else "♡", 21f, if (favorites.contains(song.uri.toString())) red else muted).apply {
+                gravity = Gravity.CENTER; setPadding(dp(8), dp(8), dp(8), dp(8))
+                setOnClickListener { toggleFavorite(song); renderSongs(searchInput.text.toString()) }
+            })
+            row.addView(label("•••", 16f, muted).apply { setPadding(dp(8), dp(8), 0, dp(8)); setOnClickListener { showSongOptions(index) } })
             list.addView(row)
-            if (position < filtered.lastIndex) list.addView(View(this).apply { setBackgroundColor(line) }, LinearLayout.LayoutParams(-1, dp(1)))
+            if (pos < filtered.lastIndex) list.addView(View(this).apply { setBackgroundColor(line) }, params(-1, dp(1)))
         }
+    }
+
+    private fun toggleFavorite(song: Song) {
+        val key = song.uri.toString()
+        if (!favorites.add(key)) favorites.remove(key)
+        getSharedPreferences("avengers_music", MODE_PRIVATE).edit().putStringSet("favorites", favorites.toSet()).apply()
+        Toast.makeText(this, if (favorites.contains(key)) "Added to favorites" else "Removed from favorites", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showSongOptions(index: Int) {
+        if (index !in songs.indices) return
+        val song = songs[index]
+        val options = arrayOf(if (favorites.contains(song.uri.toString())) "Remove from Favorites" else "Add to Favorites", "Play now", "Show lyrics")
+        AlertDialog.Builder(this).setTitle(song.title).setItems(options) { _, which ->
+            when (which) {
+                0 -> { toggleFavorite(song); renderSongs(searchInput.text.toString()) }
+                1 -> playAt(index)
+                2 -> showLyrics(song)
+            }
+        }.show()
     }
 
     private fun playAt(index: Int) {
         if (index !in songs.indices) return
-        player?.release()
-        player = null
+        player?.release(); player = null
+        equalizer?.release(); equalizer = null
         current = index
-        miniTitle.text = songs[index].title
-        miniArtist.text = songs[index].artist
-        showAlbumArt(songs[index], miniArt)
+        val song = songs[index]
+        miniTitle.text = song.title; miniArtist.text = song.artist
+        showAlbumArt(song, miniArt)
         renderSongs(searchInput.text.toString())
         try {
             player = MediaPlayer().apply {
-                setDataSource(this@MainActivity, songs[index].uri)
+                setAudioStreamType(AudioManager.STREAM_MUSIC)
+                setDataSource(this@MainActivity, song.uri)
                 setOnPreparedListener { mp ->
-                    mp.start()
-                    miniPlay.text = "Ⅱ"
+                    mp.start(); miniPlay.text = "Ⅱ"
+                    try { equalizer = Equalizer(0, mp.audioSessionId).apply { enabled = true } } catch (_: Exception) {}
+                    if (::nowTitle.isInitialized) updateNowPlaying()
                 }
-                setOnCompletionListener { if (current < songs.lastIndex) playAt(current + 1) else miniPlay.text = "▶" }
+                setOnCompletionListener {
+                    if (repeat) playAt(current)
+                    else if (shuffle && songs.size > 1) playAt((songs.indices).filter { it != current }.random())
+                    else if (current < songs.lastIndex) playAt(current + 1)
+                    else { miniPlay.text = "▶"; if (::nowPlay.isInitialized) nowPlay.text = "▶" }
+                }
                 prepareAsync()
             }
-        } catch (_: Exception) {
-            Toast.makeText(this, "Cannot play this file", Toast.LENGTH_SHORT).show()
-        }
+        } catch (_: Exception) { Toast.makeText(this, "Unable to play this audio", Toast.LENGTH_SHORT).show() }
     }
 
     private fun showAlbumArt(song: Song, target: ImageView) {
@@ -296,11 +355,17 @@ class MainActivity : Activity() {
             val bytes = retriever.embeddedPicture
             retriever.release()
             if (bytes != null) target.setImageBitmap(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
-            else { target.setImageResource(android.R.drawable.ic_media_play); target.setColorFilter(white) }
-        } catch (_: Exception) {
-            target.setImageResource(android.R.drawable.ic_media_play)
-            target.setColorFilter(white)
-        }
+            else target.setImageDrawable(null)
+        } catch (_: Exception) { target.setImageDrawable(null) }
+    }
+
+    private fun togglePlay() {
+        val p = player
+        if (p == null) { if (songs.isNotEmpty()) playAt(0); return }
+        try {
+            if (p.isPlaying) { p.pause(); miniPlay.text = "▶"; if (::nowPlay.isInitialized) nowPlay.text = "▶" }
+            else { p.start(); miniPlay.text = "Ⅱ"; if (::nowPlay.isInitialized) nowPlay.text = "Ⅱ" }
+        } catch (_: Exception) {}
     }
 
     private fun showNowPlaying() {
@@ -308,55 +373,127 @@ class MainActivity : Activity() {
         val dialog = Dialog(this)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val page = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(26), dp(28), dp(26), dp(24))
-            background = gradient(intArrayOf(Color.rgb(255, 239, 241), Color.rgb(250, 250, 252)), 0)
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(25), dp(24), dp(25), dp(20))
+            background = gradient(intArrayOf(Color.rgb(24, 18, 25), bg, Color.rgb(10, 15, 25)), 0)
         }
-        page.addView(label("NOW PLAYING", 10f, accent, true).apply { letterSpacing = .18f })
-        val cover = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; background = rounded(Color.rgb(225, 80, 100), 22); clipToOutline = true }
-        showAlbumArt(songs[current], cover)
-        val coverParams = LinearLayout.LayoutParams(-1, dp(300))
-        coverParams.topMargin = dp(26)
-        page.addView(cover, coverParams)
-        page.addView(label(songs[current].title, 23f, ink, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(26), 0, dp(7)) })
-        page.addView(label(songs[current].artist, 14f, muted).apply { gravity = Gravity.CENTER })
-        val progress = SeekBar(this).apply { progressTintList = ColorStateList.valueOf(accent); thumbTintList = ColorStateList.valueOf(accent); max = player?.duration ?: 1000; this.progress = player?.currentPosition ?: 0 }
-        val progressParams = LinearLayout.LayoutParams(-1, dp(38)); progressParams.topMargin = dp(22)
-        page.addView(progress, progressParams)
-        progress.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+        page.addView(label("AVENGERS  •  NOW PLAYING", 10f, gold, true).apply { letterSpacing = .16f })
+        nowCover = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; background = gradient(intArrayOf(red, gold), 22); clipToOutline = true }
+        showAlbumArt(songs[current], nowCover)
+        val cp = params(-1, 0, 1f); cp.topMargin = dp(24); cp.bottomMargin = dp(20)
+        page.addView(nowCover, cp)
+        nowTitle = label(songs[current].title, 23f, white, true).apply { gravity = Gravity.CENTER; maxLines = 1 }
+        nowArtist = label(songs[current].artist, 13f, muted).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0) }
+        page.addView(nowTitle); page.addView(nowArtist)
+        nowProgress = SeekBar(this).apply { progressTintList = android.content.res.ColorStateList.valueOf(gold); thumbTintList = android.content.res.ColorStateList.valueOf(gold); max = player?.duration ?: 1000 }
+        page.addView(nowProgress, params(-1, dp(36)))
+        nowProgress.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar?, p: Int, user: Boolean) { if (user) player?.seekTo(p) }
             override fun onStartTrackingTouch(s: SeekBar?) {}
             override fun onStopTrackingTouch(s: SeekBar?) {}
         })
-        val controls = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, dp(18), 0, dp(8)) }
-        controls.addView(control("⏮", 28f) { playAt(current - 1) })
-        val bigPlay = TextView(this).apply {
-            text = if (player?.isPlaying == true) "Ⅱ" else "▶"
-            textSize = 24f; gravity = Gravity.CENTER; setTextColor(white); background = rounded(accent, 40)
-            setOnClickListener { togglePlay(); text = if (player?.isPlaying == true) "Ⅱ" else "▶" }
+        val times = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        nowTime = label("0:00", 10f, muted); nowDuration = label("0:00", 10f, muted)
+        times.addView(nowTime, params(0, -2, 1f)); times.addView(nowDuration)
+        page.addView(times)
+        val controls = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, dp(18), 0, dp(9)) }
+        controls.addView(control(if (shuffle) "⤨" else "⤨", 21f, if (shuffle) gold else muted) { shuffle = !shuffle; Toast.makeText(this@MainActivity, if (shuffle) "Shuffle on" else "Shuffle off", Toast.LENGTH_SHORT).show() })
+        controls.addView(control("⏮", 26f, white) { if (current > 0) playAt(current - 1) })
+        nowPlay = label(if (player?.isPlaying == true) "Ⅱ" else "▶", 25f, bg, true).apply {
+            gravity = Gravity.CENTER; background = rounded(gold, 40); setOnClickListener { togglePlay() }
         }
-        val bp = LinearLayout.LayoutParams(dp(66), dp(66)); bp.setMargins(dp(32), 0, dp(32), 0)
-        controls.addView(bigPlay, bp)
-        controls.addView(control("⏭", 28f) { playAt(current + 1) })
+        val bp = params(dp(66), dp(66)); bp.setMargins(dp(20), 0, dp(20), 0); controls.addView(nowPlay, bp)
+        controls.addView(control("⏭", 26f, white) { if (current < songs.lastIndex) playAt(current + 1) })
+        controls.addView(control(if (repeat) "↻" else "↻", 21f, if (repeat) gold else muted) { repeat = !repeat; Toast.makeText(this@MainActivity, if (repeat) "Repeat one on" else "Repeat off", Toast.LENGTH_SHORT).show() })
         page.addView(controls)
-        page.addView(label("DONE", 12f, accent, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(18), 0, 0); setOnClickListener { dialog.dismiss() } })
+        val tools = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(8)) }
+        tools.addView(control("EQ", 12f, gold) { showEqualizer() })
+        tools.addView(control("LYRICS", 11f, gold) { showLyrics(songs[current]) })
+        tools.addView(control("SLEEP", 11f, gold) { showSleepTimer() })
+        page.addView(tools)
+        page.addView(label("DONE", 11f, muted, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(13), 0, 0); setOnClickListener { dialog.dismiss() } })
         dialog.setContentView(page)
         dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
-        dialog.window?.setLayout(-1, -1)
         dialog.show()
         dialog.window?.setLayout(-1, -1)
+        updateNowPlaying()
     }
 
-    private fun control(symbol: String, size: Float, action: () -> Unit) = TextView(this).apply {
-        text = symbol; textSize = size; gravity = Gravity.CENTER; setTextColor(ink)
-        setPadding(dp(12), dp(8), dp(12), dp(8)); setOnClickListener { action() }
+    private fun updateNowPlaying() {
+        if (!::nowTitle.isInitialized || current !in songs.indices) return
+        nowTitle.text = songs[current].title
+        nowArtist.text = songs[current].artist
+        showAlbumArt(songs[current], nowCover)
     }
 
-    private fun togglePlay() {
-        val p = player
-        if (p == null) { if (songs.isNotEmpty()) playAt(0); return }
-        if (p.isPlaying) { p.pause(); miniPlay.text = "▶" }
-        else { p.start(); miniPlay.text = "Ⅱ" }
+    private fun control(symbol: String, size: Float, color: Int, action: () -> Unit) = TextView(this).apply {
+        text = symbol; textSize = size; gravity = Gravity.CENTER; setTextColor(color)
+        setPadding(dp(8), dp(10), dp(8), dp(10)); setOnClickListener { action() }
+    }
+
+    private fun showLyrics(song: Song) {
+        val input = EditText(this).apply { hint = "Paste or type lyrics here"; setTextColor(white); setHintTextColor(muted); minLines = 6; gravity = Gravity.TOP; setPadding(dp(14), dp(12), dp(14), dp(12)); background = rounded(panel2, 12); setText(getSharedPreferences("avengers_music", MODE_PRIVATE).getString("lyrics_${song.uri}", "")) }
+        AlertDialog.Builder(this).setTitle("Lyrics • ${song.title}").setView(input)
+            .setPositiveButton("Save") { _, _ -> getSharedPreferences("avengers_music", MODE_PRIVATE).edit().putString("lyrics_${song.uri}", input.text.toString()).apply() }
+            .setNegativeButton("Close", null).show()
+    }
+
+    private fun showSleepTimer() {
+        val options = arrayOf("15 minutes", "30 minutes", "45 minutes", "60 minutes", "Turn off timer")
+        AlertDialog.Builder(this).setTitle("Sleep timer").setItems(options) { _, which ->
+            val minutes = when (which) { 0 -> 15; 1 -> 30; 2 -> 45; 3 -> 60; else -> 0 }
+            sleepEnd = if (minutes == 0) 0L else System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(minutes.toLong())
+            Toast.makeText(this, if (minutes == 0) "Sleep timer off" else "Music will stop in $minutes minutes", Toast.LENGTH_SHORT).show()
+        }.show()
+    }
+
+    private fun showEqualizer() {
+        val eq = equalizer
+        if (eq == null) { Toast.makeText(this, "Start playing a song first to use Equalizer", Toast.LENGTH_SHORT).show(); return }
+        val bands = eq.numberOfBands.toInt()
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), dp(8)) }
+        for (i in 0 until bands) {
+            val range = eq.getBandLevelRange()
+            val seek = SeekBar(this).apply { max = (range[1] - range[0]).toInt(); progress = (eq.getBandLevel(i.toShort()).toInt() - range[0]).coerceIn(0, max) }
+            layout.addView(label("Band ${i + 1}", 11f, gold)); layout.addView(seek)
+            seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, user: Boolean) { if (user) eq.setBandLevel(i.toShort(), (p + range[0]).toShort()) }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        AlertDialog.Builder(this).setTitle("Avengers Equalizer").setView(layout).setPositiveButton("Done", null).show()
+    }
+
+    private fun showOnlineDialog() {
+        val url = EditText(this).apply {
+            hint = "https://example.com/audio.mp3"; setSingleLine(true); setTextColor(white); setHintTextColor(muted)
+            background = rounded(panel2, 12); setPadding(dp(12), dp(12), dp(12), dp(12))
+        }
+        val title = EditText(this).apply { hint = "Station / stream name"; setSingleLine(true); setTextColor(white); setHintTextColor(muted); background = rounded(panel2, 12); setPadding(dp(12), dp(12), dp(12), dp(12)) }
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), 0); addView(title); addView(url, params(-1, dp(52)).apply { topMargin = dp(10) }) }
+        AlertDialog.Builder(this).setTitle("Add legal online stream").setMessage("Paste a direct MP3 or internet-radio stream URL that you have permission to play.")
+            .setView(form).setPositiveButton("Play stream") { _, _ ->
+                val link = url.text.toString().trim()
+                if (link.startsWith("https://") || link.startsWith("http://")) {
+                    val stream = Song(title.text.toString().ifBlank { "Online Stream" }, "Internet audio", Uri.parse(link), true)
+                    playOnline(stream)
+                } else Toast.makeText(this, "Enter a valid http or https stream URL", Toast.LENGTH_LONG).show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun playOnline(song: Song) {
+        player?.release(); player = null; equalizer?.release(); equalizer = null
+        current = -1
+        miniTitle.text = song.title; miniArtist.text = "ONLINE STREAM"; miniArt.setImageDrawable(null)
+        try {
+            player = MediaPlayer().apply {
+                setAudioStreamType(AudioManager.STREAM_MUSIC)
+                setDataSource(song.uri.toString())
+                setOnPreparedListener { it.start(); miniPlay.text = "Ⅱ"; Toast.makeText(this@MainActivity, "Streaming started", Toast.LENGTH_SHORT).show() }
+                setOnErrorListener { _, _, _ -> Toast.makeText(this@MainActivity, "This stream could not be played", Toast.LENGTH_LONG).show(); true }
+                prepareAsync()
+            }
+        } catch (_: Exception) { Toast.makeText(this, "Unable to open stream URL", Toast.LENGTH_SHORT).show() }
     }
 }
