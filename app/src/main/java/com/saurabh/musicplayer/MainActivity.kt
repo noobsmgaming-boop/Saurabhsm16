@@ -69,6 +69,7 @@ class MainActivity : Activity() {
     private var activeTab = "HOME"
     private var selectedBrowseValue = ""
     private var selectedBrowseType = ""
+    private var lastRecordedUri = ""
     private var shuffle = false
     private var sleepEnd = 0L
     private var playbackReceiverRegistered = false
@@ -374,7 +375,8 @@ class MainActivity : Activity() {
         val shortcutData = listOf(
             Triple("♫", "All songs", "LIBRARY"),
             Triple("♥", "Your favorites", "FAVORITES"),
-            Triple("◷", "Recently added", "LIBRARY"),
+            Triple("◷", "Recently played", "RECENT"),
+            Triple("↗", "Most played", "MOST_PLAYED"),
             Triple("✦", "Online radio", "ONLINE")
         )
         shortcutData.forEach { item ->
@@ -558,8 +560,17 @@ class MainActivity : Activity() {
     }
 
     private fun visibleSongs(query: String): List<Pair<Int, Song>> {
+        val prefs = getSharedPreferences("saurabh_music", MODE_PRIVATE)
         var source = when (activeTab) {
             "FAVORITES" -> songs.withIndex().filter { favorites.contains(it.value.uri.toString()) }
+            "RECENT" -> {
+                val history = try { JSONArray(prefs.getString("recent_uris", "[]")) } catch (_: Exception) { JSONArray() }
+                (0 until history.length()).mapNotNull { i ->
+                    val index = songs.indexOfFirst { it.uri.toString() == history.optString(i) }
+                    if (index >= 0) songs.withIndex().firstOrNull { it.index == index } else null
+                }
+            }
+            "MOST_PLAYED" -> songs.withIndex().sortedByDescending { prefs.getInt("plays_${it.value.uri}", 0) }
             "GROUP_SONGS" -> songs.withIndex().filter {
                 when (selectedBrowseType) {
                     "ARTISTS" -> it.value.artist == selectedBrowseValue
@@ -713,6 +724,20 @@ class MainActivity : Activity() {
         }.show()
     }
 
+    private fun recordPlay(song: Song) {
+        val prefs = getSharedPreferences("saurabh_music", MODE_PRIVATE)
+        val uri = song.uri.toString()
+        val count = prefs.getInt("plays_$uri", 0) + 1
+        val recent = try { JSONArray(prefs.getString("recent_uris", "[]")) } catch (_: Exception) { JSONArray() }
+        val next = JSONArray().put(uri)
+        for (i in 0 until recent.length()) {
+            val old = recent.optString(i)
+            if (old != uri && next.length() < 100) next.put(old)
+        }
+        prefs.edit().putInt("plays_$uri", count).putString("recent_uris", next.toString()).apply()
+        lastRecordedUri = uri
+    }
+
     private fun loadPlaylists() {
         playlists.clear()
         val raw = getSharedPreferences("saurabh_music", MODE_PRIVATE).getString("playlists_json", null) ?: return
@@ -859,6 +884,7 @@ class MainActivity : Activity() {
         current = index
         upNext.remove(index)
         val song = songs[index]
+        if (lastRecordedUri != song.uri.toString()) recordPlay(song)
         miniTitle.text = song.title
         miniArtist.text = song.artist
         showAlbumArt(song, miniArt)
@@ -1158,6 +1184,7 @@ class MainActivity : Activity() {
             val artist = intent?.getStringExtra(MusicPlaybackService.EXTRA_ARTIST).orEmpty()
             if (index in songs.indices) {
                 current = index
+                if (playing && lastRecordedUri != songs[index].uri.toString()) recordPlay(songs[index])
                 miniTitle.text = songs[index].title
                 miniArtist.text = songs[index].artist
                 showAlbumArt(songs[index], miniArt)
