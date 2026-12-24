@@ -187,7 +187,6 @@ class MainActivity : Activity() {
         upNext.remove(index)
         upNext.add(index)
         Toast.makeText(this, "${songs[index].title} added to Up Next", Toast.LENGTH_SHORT).show()
-        if (current >= 0) showNowPlaying()
     }
 
     private fun playNextTrack() {
@@ -610,6 +609,7 @@ class MainActivity : Activity() {
         player?.release(); player = null
         equalizer?.release(); equalizer = null
         current = index
+        upNext.remove(index)
         val song = songs[index]
         miniTitle.text = song.title; miniArtist.text = song.artist
         showAlbumArt(song, miniArt)
@@ -617,6 +617,7 @@ class MainActivity : Activity() {
         try {
             player = MediaPlayer().apply {
                 setAudioStreamType(AudioManager.STREAM_MUSIC)
+                setVolume(playbackVolume, playbackVolume)
                 setDataSource(this@MainActivity, song.uri)
                 setOnPreparedListener { mp ->
                     mp.start(); miniPlay.text = "Ⅱ"
@@ -1204,6 +1205,7 @@ class MainActivity : Activity() {
         try {
             player = MediaPlayer().apply {
                 setAudioStreamType(AudioManager.STREAM_MUSIC)
+                setVolume(playbackVolume, playbackVolume)
                 setDataSource(song.uri.toString())
                 setOnPreparedListener { it.start(); miniPlay.text = "Ⅱ"; updateMediaSession(true, song.title, song.artist); Toast.makeText(this@MainActivity, "Streaming started", Toast.LENGTH_SHORT).show() }
                 setOnErrorListener { _, _, _ -> Toast.makeText(this@MainActivity, "This stream could not be played", Toast.LENGTH_LONG).show(); true }
