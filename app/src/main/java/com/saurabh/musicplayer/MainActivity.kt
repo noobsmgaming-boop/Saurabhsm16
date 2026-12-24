@@ -187,7 +187,17 @@ class MainActivity : Activity() {
         if (index !in songs.indices || index == current) return
         upNext.remove(index)
         upNext.add(index)
+        if (current in songs.indices) {
+            startServiceCommand(MusicPlaybackService.ACTION_QUEUE, serviceQueueIntent(0, orderedPlaybackSongs(current)))
+        }
         Toast.makeText(this, "${songs[index].title} added to Up Next", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun orderedPlaybackSongs(startIndex: Int): List<Song> {
+        if (startIndex !in songs.indices) return songs.toList()
+        val priority = listOf(startIndex) + upNext.filter { it in songs.indices && it != startIndex }
+        val order = (priority + songs.indices.filter { it !in priority }).distinct()
+        return order.map { songs[it] }
     }
 
     private fun playNextTrack() {
@@ -638,7 +648,7 @@ class MainActivity : Activity() {
         miniArtist.text = song.artist
         showAlbumArt(song, miniArt)
         renderSongs(searchInput.text.toString())
-        startServiceCommand(MusicPlaybackService.ACTION_PLAY, serviceQueueIntent(index))
+        startServiceCommand(MusicPlaybackService.ACTION_PLAY, serviceQueueIntent(0, orderedPlaybackSongs(index)))
         miniPlay.text = "Ⅱ"
         if (::nowTitle.isInitialized) updateNowPlaying()
     }
