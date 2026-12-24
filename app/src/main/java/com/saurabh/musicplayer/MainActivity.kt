@@ -135,6 +135,7 @@ class MainActivity : Activity() {
         instance = this
         buildHome()
         setupMediaSession()
+        startServiceCommand(MusicPlaybackService.ACTION_RESTORE)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 42)
         val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
         if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) loadSongs()
@@ -607,7 +608,7 @@ class MainActivity : Activity() {
         val intent = Intent(this, MusicPlaybackService::class.java).setAction(action)
         configure?.invoke(intent)
         try {
-            if (MusicPlaybackService.instance == null && (action == MusicPlaybackService.ACTION_PLAY || action == MusicPlaybackService.ACTION_RESTORE)) {
+            if (MusicPlaybackService.instance == null && (action == MusicPlaybackService.ACTION_PLAY)) {
                 androidx.core.content.ContextCompat.startForegroundService(this, intent)
             } else {
                 startService(intent)
