@@ -64,13 +64,14 @@ tasks.register('generateMusicArtwork') {
             g.setStroke(new java.awt.BasicStroke(4.0f))
             for (int ring = 0; ring < 8; ring++) {
                 int diameter = 250 + ring * 205 + (index * 37 % 90)
-                g.drawOval((size - diameter) / 2, (size - diameter) / 2, diameter, diameter)
+                int left = (size - diameter).intdiv(2)
+                g.drawOval(left, left, diameter, diameter)
             }
             g.setColor(new java.awt.Color(245, 245, 245, 175))
             g.setFont(new java.awt.Font('SansSerif', java.awt.Font.PLAIN, 310 + (index % 3) * 30))
             String symbol = (index % 3 == 0) ? '♫' : ((index % 3 == 1) ? '♪' : '♬')
             java.awt.FontMetrics metrics = g.getFontMetrics()
-            g.drawString(symbol, (size - metrics.stringWidth(symbol)) / 2, 1120)
+            g.drawString(symbol, (size - metrics.stringWidth(symbol)).intdiv(2), 1120)
             g.setColor(new java.awt.Color(235, 235, 235, 150))
             g.setFont(new java.awt.Font('SansSerif', java.awt.Font.BOLD, 52))
             String caption = 'SAURABH  •  SOUND COLLECTION  ' + String.format(java.util.Locale.US, '%02d', index)
