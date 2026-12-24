@@ -441,7 +441,7 @@ class MainActivity : Activity() {
         if (!::list.isInitialized) return
         list.removeAllViews()
         val filtered = visibleSongs(query)
-        countView.text = "\${filtered.size} TRACKS"
+        countView.text = "${filtered.size} TRACKS"
         if (filtered.isEmpty()) {
             val empty = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
