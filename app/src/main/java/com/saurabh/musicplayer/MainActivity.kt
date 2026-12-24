@@ -270,8 +270,6 @@ class MainActivity : Activity() {
         player?.release()
         player = null
         current = index
-        titleView.text = songs[index].title
-        artistView.text = songs[index].artist
         miniTitle.text = songs[index].title
         miniArtist.text = songs[index].artist
         showAlbumArt(songs[index], miniArt)
@@ -282,8 +280,6 @@ class MainActivity : Activity() {
                 setOnPreparedListener { mp ->
                     mp.start()
                     miniPlay.text = "Ⅱ"
-                    seek.max = mp.duration
-                    updateProgress()
                 }
                 setOnCompletionListener { if (current < songs.lastIndex) playAt(current + 1) else miniPlay.text = "▶" }
                 prepareAsync()
@@ -361,17 +357,7 @@ class MainActivity : Activity() {
         val p = player
         if (p == null) { if (songs.isNotEmpty()) playAt(0); return }
         if (p.isPlaying) { p.pause(); miniPlay.text = "▶" }
-        else { p.start(); miniPlay.text = "Ⅱ"; updateProgress() }
+        else { p.start(); miniPlay.text = "Ⅱ" }
     }
 
-    private fun updateProgress() {
-        val p = player ?: return
-        if (p.isPlaying) { seek.progress = p.currentPosition; seek.postDelayed({ updateProgress() }, 500) }
-    }
 
-    override fun onDestroy() {
-        player?.release()
-        player = null
-        super.onDestroy()
-    }
-}
