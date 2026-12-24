@@ -2,6 +2,9 @@ plugins {
     id 'com.android.application'
     id 'org.jetbrains.kotlin.android'
 }
+
+def generatedArtworkDir = layout.buildDirectory.dir('generated/musicArtwork/assets').get().asFile
+
 android {
     namespace 'com.saurabh.musicplayer'
     compileSdk 35
@@ -12,6 +15,11 @@ android {
         versionCode 1
         versionName '1.0'
     }
+    sourceSets {
+        main {
+            assets.srcDir generatedArtworkDir
+        }
+    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -19,6 +27,62 @@ android {
     kotlinOptions {
         jvmTarget = '17'
     }
+}
+
+tasks.register('generateMusicArtwork') {
+    outputs.dir(generatedArtworkDir)
+    doLast {
+        def artDir = new File(generatedArtworkDir, 'music_art')
+        artDir.mkdirs()
+        final int size = 2048
+        for (int index = 1; index <= 9; index++) {
+            def file = new File(artDir, String.format(java.util.Locale.US, 'mono_%02d.png', index))
+            if (file.exists() && file.length() > 8_000_000L) continue
+            def image = new java.awt.image.BufferedImage(size, size, java.awt.image.BufferedImage.TYPE_INT_RGB)
+            int[] pixels = new int[size * size]
+            def random = new java.util.Random(73021L + index * 9973L)
+            double phase = index * 0.71d
+            for (int y = 0; y < size; y++) {
+                double ny = (y - size / 2.0d) / size
+                for (int x = 0; x < size; x++) {
+                    double nx = (x - size / 2.0d) / size
+                    double radius = Math.sqrt(nx * nx + ny * ny)
+                    double angle = Math.atan2(ny, nx)
+                    double wave = Math.sin(radius * (95 + index * 3) + angle * (3 + index % 5) + phase)
+                    double sweep = Math.sin((nx * Math.cos(phase) + ny * Math.sin(phase)) * 24 + radius * 38)
+                    double glow = Math.max(0d, 1d - radius * (1.05d + (index % 3) * 0.12d))
+                    double base = 9d + glow * (18d + 24d * Math.pow(Math.max(0d, wave), 2d)) + Math.max(0d, sweep) * 10d
+                    int grain = random.nextInt(15) - 7
+                    int value = (int)Math.max(0d, Math.min(105d, base + grain))
+                    pixels[y * size + x] = (value << 16) | (value << 8) | value
+                }
+            }
+            image.setRGB(0, 0, size, size, pixels, 0, size)
+            def g = image.createGraphics()
+            g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
+            g.setColor(new java.awt.Color(255, 255, 255, 30 + index * 2))
+            g.setStroke(new java.awt.BasicStroke(3.0f + (index % 3)))
+            for (int ring = 0; ring < 8; ring++) {
+                int diameter = 250 + ring * 205 + (index * 37 % 90)
+                g.drawOval((size - diameter) / 2, (size - diameter) / 2, diameter, diameter)
+            }
+            g.setColor(new java.awt.Color(245, 245, 245, 175))
+            g.setFont(new java.awt.Font('SansSerif', java.awt.Font.PLAIN, 310 + (index % 3) * 30))
+            String symbol = (index % 3 == 0) ? '♫' : ((index % 3 == 1) ? '♪' : '♬')
+            java.awt.FontMetrics metrics = g.getFontMetrics()
+            g.drawString(symbol, (size - metrics.stringWidth(symbol)) / 2, 1120)
+            g.setColor(new java.awt.Color(235, 235, 235, 150))
+            g.setFont(new java.awt.Font('SansSerif', java.awt.Font.BOLD, 52))
+            String caption = 'SAURABH  •  SOUND COLLECTION  ' + String.format(java.util.Locale.US, '%02d', index)
+            g.drawString(caption, 150, 1850)
+            g.dispose()
+            javax.imageio.ImageIO.write(image, 'png', file)
+        }
+    }
+}
+
+tasks.named('preBuild').configure {
+    dependsOn('generateMusicArtwork')
 }
 
 dependencies {
