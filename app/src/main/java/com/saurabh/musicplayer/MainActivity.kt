@@ -176,13 +176,20 @@ class MainActivity : Activity() {
         content.addView(top)
 
         val hero = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(20), dp(20), dp(20))
-            background = gradient(intArrayOf(Color.rgb(111, 23, 31), Color.rgb(39, 22, 29), Color.rgb(19, 22, 31)), 22)
+            orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(18))
+            background = gradient(intArrayOf(Color.rgb(117, 22, 35), Color.rgb(43, 23, 32), Color.rgb(19, 22, 31)), 24)
+            elevation = dp(8).toFloat()
         }
-        hero.addView(label("MARVEL-INSPIRED MUSIC EXPERIENCE", 9f, gold, true).apply { letterSpacing = .12f })
-        hero.addView(label("Assemble your\nsoundtrack.", 29f, white, true).apply { setPadding(0, dp(11), 0, dp(8)) })
-        hero.addView(label("Your songs. Your universe. One player.", 12f, Color.rgb(218, 211, 208)))
-        hero.addView(label("◈  IRON MAN     ◈  THOR     ◈  CAPTAIN AMERICA", 9f, gold, true).apply { setPadding(0, dp(20), 0, 0) })
+        val heroArt = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setImageBitmap(makeFallbackArt("Avengers Assemble"))
+            background = rounded(panel2, 18)
+            clipToOutline = true
+        }
+        hero.addView(heroArt, params(-1, dp(168)))
+        hero.addView(label("STARK INDUSTRIES PRESENTS", 9f, gold, true).apply { letterSpacing = .16f; setPadding(dp(3), dp(17), 0, 0) })
+        hero.addView(label("Your universe.\nYour soundtrack.", 27f, white, true).apply { setPadding(dp(3), dp(8), 0, dp(8)) })
+        hero.addView(label("A cinematic home for every track.", 12f, Color.rgb(218, 211, 208)).apply { setPadding(dp(3), 0, 0, 0) })
         val hp = params(-1, -2); hp.topMargin = dp(22); content.addView(hero, hp)
 
         val search = LinearLayout(this).apply {
@@ -487,8 +494,10 @@ class MainActivity : Activity() {
     }
 
     private fun setupMediaSession() {
-        val channel = NotificationChannel(notificationChannel, "Music playback", NotificationManager.IMPORTANCE_LOW)
-        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        if (Build.VERSION.SDK_INT >= 26) {
+            val channel = NotificationChannel(notificationChannel, "Music playback", NotificationManager.IMPORTANCE_LOW)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
         mediaSession = MediaSessionCompat(this, "AvengersMusic").apply {
             setCallback(object : MediaSessionCompat.Callback() {
                 override fun onPlay() { runOnUiThread { togglePlay() } }
