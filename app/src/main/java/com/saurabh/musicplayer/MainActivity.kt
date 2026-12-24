@@ -891,14 +891,15 @@ class MainActivity : Activity() {
     }
 
     private fun showOnlineDialog() {
+        val stationContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            addView(label("Loading stations…", 13f, muted).apply { gravity = Gravity.CENTER; setPadding(0, dp(24), 0, dp(24)) })
+        }
         val dialog = AlertDialog.Builder(this)
             .setTitle("ONLINE RADIO")
             .setMessage("Free public radio directory • India stations")
-            .setView(LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(18), dp(8), dp(18), dp(8))
-                addView(label("Loading stations…", 13f, muted).apply { gravity = Gravity.CENTER; setPadding(0, dp(24), 0, dp(24)) })
-            })
+            .setView(ScrollView(this).apply { addView(stationContainer) })
             .setNegativeButton("Close", null)
             .setNeutralButton("Add stream URL", null)
             .create()
@@ -909,7 +910,7 @@ class MainActivity : Activity() {
             }
         }
         dialog.show()
-        loadIndianRadioStations(dialog)
+        loadIndianRadioStations(dialog, stationContainer)
     }
 
     private fun showManualStreamDialog() {
@@ -929,7 +930,7 @@ class MainActivity : Activity() {
             }.setNegativeButton("Cancel", null).show()
     }
 
-    private fun loadIndianRadioStations(dialog: AlertDialog) {
+    private fun loadIndianRadioStations(dialog: AlertDialog, stationContainer: LinearLayout) {
         Thread {
             var connection: HttpURLConnection? = null
             try {
@@ -955,13 +956,10 @@ class MainActivity : Activity() {
                 }
                 handler.post {
                     if (isFinishing || isDestroyed || !dialog.isShowing) return@post
-                    val page = LinearLayout(this).apply {
-                        orientation = LinearLayout.VERTICAL
-                        setPadding(dp(16), dp(8), dp(16), dp(8))
-                    }
-                    page.addView(label("INDIA • LIVE RADIO", 10f, muted, true).apply { setPadding(0, 0, 0, dp(10)) })
+                    stationContainer.removeAllViews()
+                    stationContainer.addView(label("INDIA • LIVE RADIO", 10f, muted, true).apply { setPadding(0, 0, 0, dp(10)) })
                     if (stations.isEmpty()) {
-                        page.addView(label("No stations are available right now. Check your internet or add a stream URL manually.", 13f, white).apply { setPadding(0, dp(18), 0, dp(18)) })
+                        stationContainer.addView(label("No stations are available right now. Check your internet or add a stream URL manually.", 13f, white).apply { setPadding(0, dp(18), 0, dp(18)) })
                     } else {
                         stations.forEachIndexed { index, station ->
                             val row = LinearLayout(this).apply {
@@ -983,21 +981,16 @@ class MainActivity : Activity() {
                                 }
                             }
                             val lp = params(-1, -2).apply { bottomMargin = dp(7) }
-                            page.addView(row, lp)
+                            stationContainer.addView(row, lp)
                         }
                     }
-                    val scroll = ScrollView(this).apply { addView(page) }
-                    dialog.setView(scroll)
+
                 }
             } catch (_: Exception) {
                 handler.post {
                     if (isFinishing || isDestroyed || !dialog.isShowing) return@post
-                    val page = LinearLayout(this).apply {
-                        orientation = LinearLayout.VERTICAL
-                        setPadding(dp(18), dp(16), dp(18), dp(12))
-                        addView(label("Couldn't load the radio directory. Check your internet and try again, or add a stream URL manually.", 13f, white))
-                    }
-                    dialog.setView(page)
+                    stationContainer.removeAllViews()
+                    stationContainer.addView(label("Couldn't load the radio directory. Check your internet and try again, or add a stream URL manually.", 13f, white).apply { setPadding(0, dp(16), 0, dp(12)) })
                 }
             } finally {
                 connection?.disconnect()
