@@ -160,88 +160,235 @@ class MainActivity : Activity() {
     }
 
     private fun buildHome() {
-        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(bg) }
-        val scroll = ScrollView(this).apply { clipToPadding = false }
-        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(22), dp(20), dp(18)) }
+        window.statusBarColor = Color.rgb(7, 8, 13)
+        window.navigationBarColor = Color.rgb(10, 11, 17)
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.rgb(7, 8, 13))
+        }
+
+        val scroll = ScrollView(this).apply {
+            clipToPadding = false
+            isFillViewport = true
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(18), dp(20), dp(22))
+        }
 
         val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = params(0, -2, 1f) }
-        brand.addView(label("STARK INDUSTRIES  •  AUDIO DIVISION", 9f, gold, true).apply { letterSpacing = .13f })
-        brand.addView(label("AVENGERS", 31f, white, true).apply { setPadding(0, dp(5), 0, 0); letterSpacing = .08f })
+        val brand = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = params(0, -2, 1f)
+        }
+        brand.addView(label("STARK INDUSTRIES  /  AUDIO", 9f, gold, true).apply { letterSpacing = .18f })
+        brand.addView(label("Good evening.", 27f, white, true).apply { setPadding(0, dp(7), 0, 0) })
         top.addView(brand)
-        top.addView(TextView(this).apply {
-            text = "A"; textSize = 22f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
-            setTextColor(gold); background = rounded(panel2, 30, gold)
-        }, params(dp(48), dp(48)))
+        val avatar = TextView(this).apply {
+            text = "A"
+            textSize = 23f
+            typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setTextColor(gold)
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Color.rgb(76, 28, 37), Color.rgb(24, 27, 39))).apply {
+                cornerRadius = dp(19).toFloat()
+                setStroke(dp(1), Color.rgb(111, 79, 54))
+            }
+        }
+        top.addView(avatar, params(dp(50), dp(50)))
         content.addView(top)
 
         val hero = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(18))
-            background = gradient(intArrayOf(Color.rgb(117, 22, 35), Color.rgb(43, 23, 32), Color.rgb(19, 22, 31)), 24)
-            elevation = dp(8).toFloat()
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(17), dp(16), dp(17), dp(18))
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(91, 24, 39), Color.rgb(43, 22, 34), Color.rgb(16, 20, 31))).apply {
+                cornerRadius = dp(25).toFloat()
+                setStroke(dp(1), Color.rgb(91, 55, 59))
+            }
+            elevation = dp(5).toFloat()
         }
+        val heroTop = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        val heroText = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = params(0, -2, 1f)
+        }
+        heroText.addView(label("THE SOUND OF HEROES", 9f, gold, true).apply { letterSpacing = .2f })
+        heroText.addView(label("Enter your\\nuniverse.", 29f, white, true).apply { setPadding(0, dp(9), 0, dp(8)) })
+        heroText.addView(label("Your music. Your moment. Your world.", 11f, Color.rgb(218, 205, 207)))
+        heroTop.addView(heroText)
         val heroArt = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             setImageBitmap(makeFallbackArt("Avengers Assemble"))
-            background = rounded(panel2, 18)
+            background = rounded(Color.rgb(28, 30, 42), 20, Color.rgb(116, 80, 55))
             clipToOutline = true
         }
-        hero.addView(heroArt, params(-1, dp(168)))
-        hero.addView(label("STARK INDUSTRIES PRESENTS", 9f, gold, true).apply { letterSpacing = .16f; setPadding(dp(3), dp(17), 0, 0) })
-        hero.addView(label("Your universe.\nYour soundtrack.", 27f, white, true).apply { setPadding(dp(3), dp(8), 0, dp(8)) })
-        hero.addView(label("A cinematic home for every track.", 12f, Color.rgb(218, 211, 208)).apply { setPadding(dp(3), 0, 0, 0) })
-        val hp = params(-1, -2); hp.topMargin = dp(22); content.addView(hero, hp)
+        heroTop.addView(heroArt, params(dp(112), dp(132)))
+        hero.addView(heroTop)
+        val heroActions = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(16), 0, 0)
+        }
+        val explore = TextView(this).apply {
+            text = "EXPLORE YOUR MUSIC   ›"
+            textSize = 10f
+            letterSpacing = .1f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(25, 18, 16))
+            background = rounded(gold, 30)
+            setPadding(dp(17), dp(12), dp(17), dp(12))
+            setOnClickListener { activeTab = "LIBRARY"; rebuildNav() }
+        }
+        heroActions.addView(explore)
+        heroActions.addView(label("  PREMIUM LISTENING", 9f, Color.rgb(224, 190, 169), true))
+        hero.addView(heroActions)
+        val heroParams = params(-1, -2)
+        heroParams.topMargin = dp(24)
+        content.addView(hero, heroParams)
 
         val search = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), 0, dp(14), 0)
-            background = rounded(panel, 15, line)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(15), 0, dp(14), 0)
+            background = rounded(Color.rgb(20, 22, 31), 16, Color.rgb(47, 49, 61))
         }
-        search.addView(label("⌕", 24f, gold), params(dp(30), -2))
+        search.addView(label("⌕", 25f, gold), params(dp(32), -2))
         searchInput = EditText(this).apply {
-            hint = "Search songs or artists"; setHintTextColor(muted); setTextColor(white)
-            textSize = 14f; setSingleLine(true); background = null; setPadding(dp(4), 0, 0, 0)
+            hint = "Search songs, artists, albums"
+            setHintTextColor(Color.rgb(120, 125, 140))
+            setTextColor(white)
+            textSize = 13f
+            setSingleLine(true)
+            background = null
+            setPadding(dp(3), 0, 0, 0)
         }
-        search.addView(searchInput, params(0, dp(52), 1f))
-        val sp = params(-1, dp(54)); sp.topMargin = dp(19); content.addView(search, sp)
+        search.addView(searchInput, params(0, dp(54), 1f))
+        val searchParams = params(-1, dp(56))
+        searchParams.topMargin = dp(20)
+        content.addView(search, searchParams)
 
-        val section = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(26), 0, dp(13)) }
-        section.addView(label("YOUR SOUNDTRACK", 17f, white, true), params(0, -2, 1f))
-        countView = label("0 TRACKS", 9f, gold, true); section.addView(countView)
+        val quickTitle = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(25), 0, dp(13))
+        }
+        quickTitle.addView(label("JUMP BACK IN", 16f, white, true), params(0, -2, 1f))
+        quickTitle.addView(label("YOUR LIBRARY", 9f, gold, true).apply {
+            setOnClickListener { activeTab = "LIBRARY"; rebuildNav() }
+        })
+        content.addView(quickTitle)
+
+        val shortcuts = GridLayout(this).apply {
+            columnCount = 2
+            useDefaultMargins = false
+        }
+        val shortcutData = listOf(
+            Triple("♫", "All songs", "LIBRARY"),
+            Triple("♥", "Your favorites", "FAVORITES"),
+            Triple("◷", "Recently added", "LIBRARY"),
+            Triple("✦", "Online radio", "ONLINE")
+        )
+        shortcutData.forEach { item ->
+            val tile = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(12), dp(8), dp(12))
+                background = rounded(Color.rgb(24, 26, 37), 15, Color.rgb(43, 45, 57))
+                val symbol = TextView(this@MainActivity).apply {
+                    text = item.first
+                    textSize = 22f
+                    gravity = Gravity.CENTER
+                    setTextColor(gold)
+                    background = rounded(Color.rgb(47, 34, 40), 11)
+                }
+                addView(symbol, params(dp(42), dp(42)))
+                addView(label(item.second, 11f, white, true).apply { setPadding(dp(10), 0, 0, 0) })
+                setOnClickListener {
+                    activeTab = item.third
+                    if (item.third == "ONLINE") showOnlineDialog() else rebuildNav()
+                }
+            }
+            val gp = GridLayout.LayoutParams().apply {
+                width = 0
+                height = dp(66)
+                columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+                setMargins(dp(3), dp(3), dp(5), dp(5))
+            }
+            shortcuts.addView(tile, gp)
+        }
+        content.addView(shortcuts)
+
+        val section = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(25), 0, dp(12))
+        }
+        section.addView(label("MADE FOR YOUR PHONE", 16f, white, true), params(0, -2, 1f))
+        countView = label("0 TRACKS", 9f, gold, true)
+        section.addView(countView)
         content.addView(section)
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(list)
         scroll.addView(content)
         root.addView(scroll, params(-1, 0, 1f))
 
-        val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(13), dp(9), dp(13), dp(7)); setBackgroundColor(panel) }
-        val mini = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(7), dp(8), dp(7))
-            background = rounded(panel2, 14, line); setOnClickListener { if (current >= 0) showNowPlaying() }
+        val bottom = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(9), dp(12), dp(7))
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.rgb(20, 21, 30), Color.rgb(10, 11, 17)))
         }
-        miniArt = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; background = gradient(intArrayOf(red, gold), 10); clipToOutline = true }
-        mini.addView(miniArt, params(dp(43), dp(43)))
-        val mi = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, dp(6), 0); layoutParams = params(0, -2, 1f) }
+        val mini = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(7), dp(8), dp(7))
+            background = rounded(Color.rgb(31, 32, 44), 15, Color.rgb(67, 57, 59))
+            setOnClickListener { if (current >= 0) showNowPlaying() }
+        }
+        miniArt = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = gradient(intArrayOf(red, gold), 12)
+            clipToOutline = true
+        }
+        mini.addView(miniArt, params(dp(45), dp(45)))
+        val mi = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(11), 0, dp(5), 0)
+            layoutParams = params(0, -2, 1f)
+        }
         miniTitle = label("Choose your first track", 12f, white, true)
-        miniArtist = label("AVENGERS AUDIO", 10f, muted)
-        mi.addView(miniTitle); mi.addView(miniArtist.apply { setPadding(0, dp(4), 0, 0) })
+        miniArtist = label("YOUR MUSIC COLLECTION", 9f, muted)
+        mi.addView(miniTitle)
+        mi.addView(miniArtist.apply { setPadding(0, dp(4), 0, 0) })
         mini.addView(mi)
-        miniPlay = label("▶", 20f, gold, true).apply { gravity = Gravity.CENTER; setOnClickListener { togglePlay() } }
+        miniPlay = TextView(this).apply {
+            text = "▶"
+            textSize = 17f
+            gravity = Gravity.CENTER
+            setTextColor(gold)
+            setOnClickListener { togglePlay() }
+        }
         mini.addView(miniPlay, params(dp(42), dp(42)))
         bottom.addView(mini, params(-1, -2))
 
-        val nav = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, dp(9), 0, 0) }
+        val nav = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, 0)
+        }
         nav.addView(navItem("⌂", "Home", "HOME"), params(0, dp(43), 1f))
         nav.addView(navItem("♡", "Favorites", "FAVORITES"), params(0, dp(43), 1f))
-        nav.addView(navItem("☷", "Library", "LIBRARY"), params(0, dp(43), 1f))
-        nav.addView(navItem("＋", "Online", "ONLINE"), params(0, dp(43), 1f))
+        nav.addView(navItem("▤", "Library", "LIBRARY"), params(0, dp(43), 1f))
+        nav.addView(navItem("⌁", "Online", "ONLINE"), params(0, dp(43), 1f))
         bottom.addView(nav)
         root.addView(bottom)
         setContentView(root)
+
         searchInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { renderSongs(s?.toString().orEmpty()) }
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                renderSongs(s?.toString().orEmpty())
+            }
             override fun afterTextChanged(s: Editable?) {}
         })
+        renderSongs("")
     }
 
     private fun navItem(symbol: String, name: String, tab: String) = LinearLayout(this).apply {
