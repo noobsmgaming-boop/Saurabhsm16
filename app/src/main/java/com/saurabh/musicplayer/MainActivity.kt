@@ -76,6 +76,7 @@ class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     // Read embedded album artwork away from the UI thread and reuse decoded bitmaps.
     private val artworkExecutor = Executors.newSingleThreadExecutor()
+    private val libraryExecutor = Executors.newSingleThreadExecutor()
     private val artworkCache = object : LruCache<String, Bitmap>(12 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
     }
@@ -223,6 +224,7 @@ class MainActivity : Activity() {
         if (playbackReceiverRegistered) { try { unregisterReceiver(playbackStateReceiver) } catch (_: Exception) {}; playbackReceiverRegistered = false }
         if (instance === this) instance = null
         artworkExecutor.shutdownNow()
+        libraryExecutor.shutdownNow()
         // Keep the current audio alive while the activity is recreated or backgrounded.
         super.onDestroy()
     }
@@ -530,33 +532,47 @@ class MainActivity : Activity() {
     }
 
     private fun loadSongs() {
-        songs.clear()
-        val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-        val projection = arrayOf(
-            MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST,
-            MediaStore.Audio.Media.ALBUM, MediaStore.Audio.Media.DATA
-        )
-        contentResolver.query(collection, projection, "${MediaStore.Audio.Media.IS_MUSIC} != 0", null, "${MediaStore.Audio.Media.DATE_ADDED} DESC")?.use { c ->
-            val idCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-            val titleCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
-            val artistCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
-            val albumCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
-            val folderCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
-            while (c.moveToNext()) {
-                val id = c.getLong(idCol)
-                val filePath = c.getString(folderCol).orEmpty()
-                val folder = filePath.substringBeforeLast('/', "Music").substringAfterLast('/').ifBlank { "Music" }
-                songs.add(Song(
-                    c.getString(titleCol) ?: "Unknown track",
-                    c.getString(artistCol) ?: "Unknown artist",
-                    ContentUris.withAppendedId(collection, id),
-                    false,
-                    c.getString(albumCol) ?: "Unknown album",
-                    folder
-                ))
+        libraryExecutor.execute {
+            val loaded = mutableListOf<Song>()
+            val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            val projection = arrayOf(
+                MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST,
+                MediaStore.Audio.Media.ALBUM, MediaStore.Audio.Media.DATA
+            )
+            try {
+                contentResolver.query(
+                    collection, projection, "${MediaStore.Audio.Media.IS_MUSIC} != 0", null,
+                    "${MediaStore.Audio.Media.DATE_ADDED} DESC"
+                )?.use { c ->
+                    val idCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                    val titleCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                    val artistCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                    val albumCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+                    val folderCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
+                    while (c.moveToNext()) {
+                        val id = c.getLong(idCol)
+                        val filePath = c.getString(folderCol).orEmpty()
+                        val folder = filePath.substringBeforeLast('/', "Music").substringAfterLast('/').ifBlank { "Music" }
+                        loaded.add(Song(
+                            c.getString(titleCol) ?: "Unknown track",
+                            c.getString(artistCol) ?: "Unknown artist",
+                            ContentUris.withAppendedId(collection, id),
+                            false,
+                            c.getString(albumCol) ?: "Unknown album",
+                            folder
+                        ))
+                    }
+                }
+            } catch (_: Exception) {
+                // Keep the app responsive if a device's MediaStore provider rejects optional metadata columns.
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                songs.clear()
+                songs.addAll(loaded)
+                renderSongs(searchInput.text.toString())
             }
         }
-        renderSongs(searchInput.text.toString())
     }
 
     private fun visibleSongs(query: String): List<Pair<Int, Song>> {
