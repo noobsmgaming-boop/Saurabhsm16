@@ -528,18 +528,18 @@ class MainActivity : Activity() {
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         val projection = arrayOf(
             MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST,
-            MediaStore.Audio.Media.ALBUM, MediaStore.MediaColumns.RELATIVE_PATH
+            MediaStore.Audio.Media.ALBUM, MediaStore.Audio.Media.DATA
         )
         contentResolver.query(collection, projection, "${MediaStore.Audio.Media.IS_MUSIC} != 0", null, "${MediaStore.Audio.Media.DATE_ADDED} DESC")?.use { c ->
             val idCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
             val titleCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
             val artistCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
             val albumCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
-            val folderCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
+            val folderCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
             while (c.moveToNext()) {
                 val id = c.getLong(idCol)
-                val relative = c.getString(folderCol).orEmpty().trimEnd('/')
-                val folder = relative.substringAfterLast('/', relative).ifBlank { "Music" }
+                val filePath = c.getString(folderCol).orEmpty()
+                val folder = filePath.substringBeforeLast('/', "Music").substringAfterLast('/').ifBlank { "Music" }
                 songs.add(Song(
                     c.getString(titleCol) ?: "Unknown track",
                     c.getString(artistCol) ?: "Unknown artist",
