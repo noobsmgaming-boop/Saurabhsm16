@@ -57,6 +57,8 @@ data class Song(val title: String, val artist: String, val uri: Uri, val online:
 class MainActivity : Activity() {
     private val songs = mutableListOf<Song>()
     private val favorites = mutableSetOf<String>()
+    private val upNext = mutableListOf<Int>()
+    private var playbackVolume = 0.85f
     private var player: MediaPlayer? = null
     private var mediaSession: MediaSessionCompat? = null
     private var equalizer: Equalizer? = null
@@ -138,6 +140,63 @@ class MainActivity : Activity() {
         if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) loadSongs()
         else requestPermissions(arrayOf(permission), 41)
         handler.post(progressTick)
+    }
+
+    @Deprecated("Legacy activity result is retained for compatibility with the current project")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 73 || resultCode != RESULT_OK || data == null) return
+        val picked = mutableListOf<Uri>()
+        data.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) picked.add(clip.getItemAt(i).uri)
+        }
+        data.data?.let { if (it !in picked) picked.add(it) }
+        picked.forEach { uri ->
+            try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+            val name = try {
+                contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
+                }
+            } catch (_: Exception) { null }
+            val title = name?.substringBeforeLast('.')?.takeIf { it.isNotBlank() } ?: "Imported audio"
+            if (songs.none { it.uri == uri }) songs.add(Song(title, "Local file", uri))
+        }
+        renderSongs(searchInput.text.toString())
+        Toast.makeText(this, if (picked.isEmpty()) "No audio selected" else "${picked.size} audio file(s) added", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun openAudioPicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "audio/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        try { startActivityForResult(intent, 73) }
+        catch (_: Exception) { Toast.makeText(this, "File picker is unavailable", Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun queuedIndices(): List<Int> {
+        val explicit = upNext.filter { it in songs.indices && it != current }
+        val automatic = songs.indices.filter { it > current && it !in explicit }
+        return (explicit + automatic).distinct().take(8)
+    }
+
+    private fun addToUpNext(index: Int) {
+        if (index !in songs.indices || index == current) return
+        upNext.remove(index)
+        upNext.add(index)
+        Toast.makeText(this, "${songs[index].title} added to Up Next", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun playNextTrack() {
+        val next = if (shuffle && songs.size > 1) {
+            songs.indices.filter { it != current }.random()
+        } else if (upNext.isNotEmpty()) {
+            upNext.removeAt(0)
+        } else current + 1
+        if (next in songs.indices) playAt(next)
+        else { miniPlay.text = "▶"; if (::nowPlay.isInitialized) nowPlay.text = "▶"; updateMediaSession(false) }
     }
 
     override fun onDestroy() {
@@ -534,12 +593,13 @@ class MainActivity : Activity() {
     private fun showSongOptions(index: Int) {
         if (index !in songs.indices) return
         val song = songs[index]
-        val options = arrayOf(if (favorites.contains(song.uri.toString())) "Remove from Favorites" else "Add to Favorites", "Play now", "Show lyrics")
+        val options = arrayOf(if (favorites.contains(song.uri.toString())) "Remove from Favorites" else "Add to Favorites", "Play now", "Add to Up Next", "Show lyrics")
         AlertDialog.Builder(this).setTitle(song.title).setItems(options) { _, which ->
             when (which) {
                 0 -> { toggleFavorite(song); renderSongs(searchInput.text.toString()) }
                 1 -> playAt(index)
-                2 -> showLyrics(song)
+                2 -> addToUpNext(index)
+                3 -> showLyrics(song)
             }
         }.show()
     }
@@ -549,6 +609,7 @@ class MainActivity : Activity() {
         player?.release(); player = null
         equalizer?.release(); equalizer = null
         current = index
+        upNext.remove(index)
         val song = songs[index]
         miniTitle.text = song.title; miniArtist.text = song.artist
         showAlbumArt(song, miniArt)
@@ -556,6 +617,7 @@ class MainActivity : Activity() {
         try {
             player = MediaPlayer().apply {
                 setAudioStreamType(AudioManager.STREAM_MUSIC)
+                setVolume(playbackVolume, playbackVolume)
                 setDataSource(this@MainActivity, song.uri)
                 setOnPreparedListener { mp ->
                     mp.start(); miniPlay.text = "Ⅱ"
@@ -564,10 +626,7 @@ class MainActivity : Activity() {
                     if (::nowTitle.isInitialized) updateNowPlaying()
                 }
                 setOnCompletionListener {
-                    if (repeat) playAt(current)
-                    else if (shuffle && songs.size > 1) playAt((songs.indices).filter { it != current }.random())
-                    else if (current < songs.lastIndex) playAt(current + 1)
-                    else { miniPlay.text = "▶"; if (::nowPlay.isInitialized) nowPlay.text = "▶"; updateMediaSession(false) }
+                    if (repeat) playAt(current) else playNextTrack()
                 }
                 prepareAsync()
             }
@@ -631,45 +690,146 @@ class MainActivity : Activity() {
         val dialog = Dialog(this)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val page = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(25), dp(24), dp(25), dp(20))
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(18), dp(22), dp(14))
             background = gradient(intArrayOf(Color.rgb(38, 38, 38), bg, Color.rgb(8, 8, 8)), 0)
         }
-        page.addView(label("NOW PLAYING", 10f, muted, true).apply { letterSpacing = .16f })
-        nowCover = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; background = gradient(intArrayOf(red, gold), 22); clipToOutline = true }
+        val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        val heading = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = params(0, -2, 1f) }
+        heading.addView(label("NOW PLAYING", 10f, muted, true).apply { letterSpacing = .16f })
+        heading.addView(label("Your music, your moment", 12f, white, true).apply { setPadding(0, dp(5), 0, 0) })
+        header.addView(heading)
+        header.addView(TextView(this).apply {
+            text = "＋ गाने जोड़ें"; textSize = 11f; typeface = Typeface.DEFAULT_BOLD
+            setTextColor(bg); gravity = Gravity.CENTER; setPadding(dp(13), dp(10), dp(13), dp(10))
+            background = rounded(gold, 24)
+            setOnClickListener { openAudioPicker() }
+        })
+        page.addView(header)
+
+        nowCover = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = gradient(intArrayOf(red, gold), 22)
+            clipToOutline = true
+        }
         showAlbumArt(songs[current], nowCover)
-        val cp = params(-1, 0, 1f); cp.topMargin = dp(24); cp.bottomMargin = dp(20)
-        page.addView(nowCover, cp)
-        nowTitle = label(songs[current].title, 23f, white, true).apply { gravity = Gravity.CENTER; maxLines = 1 }
-        nowArtist = label(songs[current].artist, 13f, muted).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0) }
-        page.addView(nowTitle); page.addView(nowArtist)
-        nowProgress = SeekBar(this).apply { progressTintList = android.content.res.ColorStateList.valueOf(gold); thumbTintList = android.content.res.ColorStateList.valueOf(gold); max = player?.duration ?: 1000 }
-        page.addView(nowProgress, params(-1, dp(36)))
+        val coverParams = params(-1, dp(245)).apply { topMargin = dp(18); bottomMargin = dp(18) }
+        page.addView(nowCover, coverParams)
+
+        val meta = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        val titleColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = params(0, -2, 1f) }
+        nowTitle = label(songs[current].title, 21f, white, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+        nowArtist = label(songs[current].artist, 12f, muted).apply { setPadding(0, dp(6), 0, 0); maxLines = 1 }
+        titleColumn.addView(nowTitle); titleColumn.addView(nowArtist)
+        meta.addView(titleColumn)
+        val favoriteButton = TextView(this).apply {
+            textSize = 25f; gravity = Gravity.CENTER; setPadding(dp(12), dp(5), dp(4), dp(5))
+            setOnClickListener {
+                toggleFavorite(songs[current])
+                text = if (favorites.contains(songs[current].uri.toString())) "♥" else "♡"
+                setTextColor(if (favorites.contains(songs[current].uri.toString())) gold else muted)
+            }
+        }
+        favoriteButton.text = if (favorites.contains(songs[current].uri.toString())) "♥" else "♡"
+        favoriteButton.setTextColor(if (favorites.contains(songs[current].uri.toString())) gold else muted)
+        meta.addView(favoriteButton)
+        page.addView(meta)
+
+        nowProgress = SeekBar(this).apply {
+            progressTintList = android.content.res.ColorStateList.valueOf(gold)
+            thumbTintList = android.content.res.ColorStateList.valueOf(gold)
+            max = (player?.duration ?: 1000).coerceAtLeast(1)
+            progress = player?.currentPosition ?: 0
+        }
+        val seekParams = params(-1, dp(34)).apply { topMargin = dp(12) }
+        page.addView(nowProgress, seekParams)
         nowProgress.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar?, p: Int, user: Boolean) { if (user) player?.seekTo(p) }
             override fun onStartTrackingTouch(s: SeekBar?) {}
             override fun onStopTrackingTouch(s: SeekBar?) {}
         })
         val times = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        nowTime = label("0:00", 10f, muted); nowDuration = label("0:00", 10f, muted)
+        nowTime = label(clock(player?.currentPosition ?: 0), 10f, muted)
+        nowDuration = label(clock(player?.duration ?: 0), 10f, muted)
         times.addView(nowTime, params(0, -2, 1f)); times.addView(nowDuration)
         page.addView(times)
-        val controls = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, dp(18), 0, dp(9)) }
-        controls.addView(control(if (shuffle) "⤨" else "⤨", 21f, if (shuffle) gold else muted) { shuffle = !shuffle; Toast.makeText(this@MainActivity, if (shuffle) "Shuffle on" else "Shuffle off", Toast.LENGTH_SHORT).show() })
-        controls.addView(control("⏮", 26f, white) { if (current > 0) playAt(current - 1) })
-        nowPlay = label(if (player?.isPlaying == true) "Ⅱ" else "▶", 25f, bg, true).apply {
+
+        val controls = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(4)) }
+        controls.addView(control("⤨", 21f, if (shuffle) gold else muted) {
+            shuffle = !shuffle
+            Toast.makeText(this@MainActivity, if (shuffle) "Shuffle on" else "Shuffle off", Toast.LENGTH_SHORT).show()
+        })
+        controls.addView(control("⏮", 25f, white) { if (current > 0) playAt(current - 1) })
+        nowPlay = label(if (player?.isPlaying == true) "Ⅱ" else "▶", 24f, bg, true).apply {
             gravity = Gravity.CENTER; background = rounded(gold, 40); setOnClickListener { togglePlay() }
         }
-        val bp = params(dp(66), dp(66)); bp.setMargins(dp(20), 0, dp(20), 0); controls.addView(nowPlay, bp)
-        controls.addView(control("⏭", 26f, white) { if (current < songs.lastIndex) playAt(current + 1) })
-        controls.addView(control(if (repeat) "↻" else "↻", 21f, if (repeat) gold else muted) { repeat = !repeat; Toast.makeText(this@MainActivity, if (repeat) "Repeat one on" else "Repeat off", Toast.LENGTH_SHORT).show() })
+        val playParams = params(dp(62), dp(62)).apply { setMargins(dp(17), 0, dp(17), 0) }
+        controls.addView(nowPlay, playParams)
+        controls.addView(control("⏭", 25f, white) { playNextTrack() })
+        controls.addView(control("↻", 21f, if (repeat) gold else muted) {
+            repeat = !repeat
+            Toast.makeText(this@MainActivity, if (repeat) "Repeat one on" else "Repeat off", Toast.LENGTH_SHORT).show()
+        })
         page.addView(controls)
-        val tools = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(8)) }
-        tools.addView(control("EQ", 12f, gold) { showEqualizer() })
-        tools.addView(control("LYRICS", 11f, gold) { showLyrics(songs[current]) })
-        tools.addView(control("SLEEP", 11f, gold) { showSleepTimer() })
+
+        val volumeRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(4), 0, dp(4)) }
+        volumeRow.addView(label("🔈", 13f, muted))
+        val volumeSeek = SeekBar(this).apply {
+            max = 100; progress = (playbackVolume * 100).toInt()
+            progressTintList = android.content.res.ColorStateList.valueOf(gold)
+            thumbTintList = android.content.res.ColorStateList.valueOf(gold)
+            layoutParams = params(0, dp(30), 1f)
+        }
+        volumeRow.addView(volumeSeek)
+        volumeRow.addView(label("🔊", 13f, muted))
+        volumeSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, user: Boolean) {
+                if (user) { playbackVolume = p / 100f; player?.setVolume(playbackVolume, playbackVolume) }
+            }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {}
+        })
+        page.addView(volumeRow)
+
+        val tools = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, dp(4), 0, dp(4)) }
+        tools.addView(control("EQ", 11f, gold) { showEqualizer() })
+        tools.addView(control("LYRICS", 10f, gold) { showLyrics(songs[current]) })
+        tools.addView(control("SLEEP", 10f, gold) { showSleepTimer() })
         page.addView(tools)
-        page.addView(label("DONE", 11f, muted, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(13), 0, 0); setOnClickListener { dialog.dismiss() } })
+
+        val queueHeader = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(8), 0, dp(8)) }
+        queueHeader.addView(label("UP NEXT", 12f, white, true), params(0, -2, 1f))
+        val upcoming = queuedIndices()
+        queueHeader.addView(label("${upcoming.size} TRACKS", 9f, muted, true))
+        page.addView(queueHeader)
+        val queueScroll = ScrollView(this).apply { isFillViewport = false; overScrollMode = View.OVER_SCROLL_NEVER }
+        val queueList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (upcoming.isEmpty()) {
+            queueList.addView(label("Your queue is empty. Add tracks from the library menu.", 11f, muted).apply { setPadding(0, dp(8), 0, dp(8)) })
+        } else upcoming.forEach { index ->
+            val song = songs[index]
+            val row = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(8), dp(6), dp(8), dp(6))
+                background = rounded(panel, 12)
+                setOnClickListener { playAt(index); dialog.dismiss() }
+            }
+            val art = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true }
+            showAlbumArt(song, art)
+            row.addView(art, params(dp(40), dp(40)))
+            val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, 0, 0); layoutParams = params(0, -2, 1f) }
+            info.addView(label(song.title, 11f, white, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            info.addView(label(song.artist, 9f, muted).apply { setPadding(0, dp(3), 0, 0) })
+            row.addView(info)
+            row.addView(label("＋", 18f, gold).apply { setPadding(dp(10), dp(5), dp(5), dp(5)); setOnClickListener { addToUpNext(index) } })
+            val rowParams = params(-1, -2).apply { bottomMargin = dp(6) }
+            queueList.addView(row, rowParams)
+        }
+        queueScroll.addView(queueList)
+        page.addView(queueScroll, params(-1, dp(112)))
+        page.addView(label("DONE", 10f, muted, true).apply {
+            gravity = Gravity.CENTER; setPadding(0, dp(9), 0, 0); setOnClickListener { dialog.dismiss() }
+        })
         dialog.setContentView(page)
         dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
         dialog.show()
@@ -1045,6 +1205,7 @@ class MainActivity : Activity() {
         try {
             player = MediaPlayer().apply {
                 setAudioStreamType(AudioManager.STREAM_MUSIC)
+                setVolume(playbackVolume, playbackVolume)
                 setDataSource(song.uri.toString())
                 setOnPreparedListener { it.start(); miniPlay.text = "Ⅱ"; updateMediaSession(true, song.title, song.artist); Toast.makeText(this@MainActivity, "Streaming started", Toast.LENGTH_SHORT).show() }
                 setOnErrorListener { _, _, _ -> Toast.makeText(this@MainActivity, "This stream could not be played", Toast.LENGTH_LONG).show(); true }
