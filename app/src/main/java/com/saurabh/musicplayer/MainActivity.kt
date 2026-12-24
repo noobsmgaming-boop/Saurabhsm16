@@ -67,6 +67,7 @@ class MainActivity : Activity() {
     private var activeTab = "HOME"
     private var shuffle = false
     private var sleepEnd = 0L
+    private var playbackReceiverRegistered = false
     private val handler = Handler(Looper.getMainLooper())
     // Read embedded album artwork away from the UI thread and reuse decoded bitmaps.
     private val artworkExecutor = Executors.newSingleThreadExecutor()
@@ -115,7 +116,7 @@ class MainActivity : Activity() {
             if (sleepEnd > 0L) {
                 val left = sleepEnd - System.currentTimeMillis()
                 if (left <= 0L) {
-                    player?.pause()
+                    startServiceCommand(MusicPlaybackService.ACTION_PAUSE)
                     miniPlay.text = "▶"
                     nowPlay.text = "▶"
                     sleepEnd = 0L
@@ -135,6 +136,7 @@ class MainActivity : Activity() {
         instance = this
         buildHome()
         setupMediaSession()
+        registerPlaybackStateReceiver()
         startServiceCommand(MusicPlaybackService.ACTION_RESTORE)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 42)
         val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
@@ -212,6 +214,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         handler.removeCallbacks(progressTick)
+        if (playbackReceiverRegistered) { try { unregisterReceiver(playbackStateReceiver) } catch (_: Exception) {}; playbackReceiverRegistered = false }
         if (instance === this) instance = null
         artworkExecutor.shutdownNow()
         // Keep the current audio alive while the activity is recreated or backgrounded.
@@ -698,7 +701,7 @@ class MainActivity : Activity() {
 
     private fun togglePlay() {
         if (player == null && current < 0) {
-            if (songs.isNotEmpty()) playAt(0) else startServiceCommand(MusicPlaybackService.ACTION_RESTORE)
+            if (songs.isNotEmpty()) playAt(0) else Toast.makeText(this, "Add music to your library first", Toast.LENGTH_SHORT).show()
             return
         }
         startServiceCommand(MusicPlaybackService.ACTION_TOGGLE)
@@ -935,6 +938,41 @@ class MainActivity : Activity() {
     }
 
     // Playback MediaSession and notification are owned by MusicPlaybackService.
+    private val playbackStateReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val playing = intent?.getBooleanExtra(MusicPlaybackService.EXTRA_PLAYING, false) ?: false
+            val index = intent?.getIntExtra(MusicPlaybackService.EXTRA_LIBRARY_INDEX, -1) ?: -1
+            val title = intent?.getStringExtra(MusicPlaybackService.EXTRA_TITLE).orEmpty()
+            val artist = intent?.getStringExtra(MusicPlaybackService.EXTRA_ARTIST).orEmpty()
+            if (index in songs.indices) {
+                current = index
+                miniTitle.text = songs[index].title
+                miniArtist.text = songs[index].artist
+                showAlbumArt(songs[index], miniArt)
+            } else if (title.isNotBlank()) {
+                current = -1
+                miniTitle.text = title
+                miniArtist.text = artist
+                miniArt.setImageBitmap(makeFallbackArt(title))
+            }
+            miniPlay.text = if (playing) "Ⅱ" else "▶"
+            if (::nowPlay.isInitialized) nowPlay.text = miniPlay.text
+            if (::nowTitle.isInitialized && current in songs.indices) updateNowPlaying()
+        }
+    }
+
+    private fun registerPlaybackStateReceiver() {
+        val filter = android.content.IntentFilter(MusicPlaybackService.BROADCAST_STATE)
+        try {
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(playbackStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            else {
+                @Suppress("DEPRECATION")
+                registerReceiver(playbackStateReceiver, filter)
+            }
+            playbackReceiverRegistered = true
+        } catch (_: Exception) { playbackReceiverRegistered = false }
+    }
+
     private fun setupMediaSession() {
         // The service is started on demand when the user selects a track.
     }
@@ -1066,6 +1104,14 @@ class MainActivity : Activity() {
         if (eq == null) { Toast.makeText(this, "Start playing a song first to use Equalizer", Toast.LENGTH_SHORT).show(); return }
         val bands = eq.numberOfBands.toInt()
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), dp(8)) }
+        val bass = MusicPlaybackService.instance?.bassBoost
+        val bassToggle = Switch(this).apply {
+            text = "Bass Boost"
+            setTextColor(white)
+            isChecked = bass?.enabled == true
+            setOnCheckedChangeListener { _, enabled -> try { bass?.enabled = enabled } catch (_: Exception) {} }
+        }
+        layout.addView(bassToggle)
         for (i in 0 until bands) {
             val range = eq.getBandLevelRange()
             val seek = SeekBar(this).apply { max = (range[1] - range[0]).toInt(); progress = (eq.getBandLevel(i.toShort()).toInt() - range[0]).coerceIn(0, max) }
