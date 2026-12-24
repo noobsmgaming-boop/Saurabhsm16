@@ -61,7 +61,7 @@ tasks.register('generateMusicArtwork') {
             def g = image.createGraphics()
             g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
             g.setColor(new java.awt.Color(255, 255, 255, 30 + index * 2))
-            g.setStroke(new java.awt.BasicStroke(3.0f + (index % 3)))
+            g.setStroke(new java.awt.BasicStroke(4.0f))
             for (int ring = 0; ring < 8; ring++) {
                 int diameter = 250 + ring * 205 + (index * 37 % 90)
                 g.drawOval((size - diameter) / 2, (size - diameter) / 2, diameter, diameter)
