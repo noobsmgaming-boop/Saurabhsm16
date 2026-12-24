@@ -51,12 +51,14 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import org.json.JSONObject
+import org.json.JSONArray
 
 data class Song(val title: String, val artist: String, val uri: Uri, val online: Boolean = false, val album: String = "Unknown album", val folder: String = "Music")
 
 class MainActivity : Activity() {
     private val songs = mutableListOf<Song>()
     private val favorites = mutableSetOf<String>()
+    private val playlists = linkedMapOf<String, MutableSet<String>>()
     private val upNext = mutableListOf<Int>()
     private var playbackVolume = 0.85f
     private val player: MediaPlayer? get() = MusicPlaybackService.instance?.currentPlayer
@@ -135,6 +137,7 @@ class MainActivity : Activity() {
         window.navigationBarColor = bg
         window.decorView.systemUiVisibility = 0
         favorites.addAll(getSharedPreferences("saurabh_music", MODE_PRIVATE).getStringSet("favorites", emptySet()) ?: emptySet())
+        loadPlaylists()
         instance = this
         buildHome()
         setupMediaSession()
@@ -487,6 +490,7 @@ class MainActivity : Activity() {
         }
         nav.addView(navItem("⌂", "Home", "HOME"), params(0, dp(43), 1f))
         nav.addView(navItem("♡", "Favorites", "FAVORITES"), params(0, dp(43), 1f))
+        nav.addView(navItem("▦", "Playlists", "PLAYLISTS"), params(0, dp(43), 1f))
         nav.addView(navItem("▤", "Library", "LIBRARY"), params(0, dp(43), 1f))
         nav.addView(navItem("⌁", "Online", "ONLINE"), params(0, dp(43), 1f))
         bottom.addView(nav)
@@ -510,7 +514,7 @@ class MainActivity : Activity() {
         addView(label(name, 9f, if (selected) gold else muted, selected).apply { setPadding(0, dp(3), 0, 0) })
         setOnClickListener {
             activeTab = tab
-            if (tab == "ONLINE") showOnlineDialog() else renderSongs(searchInput.text.toString())
+            if (tab == "ONLINE") showOnlineDialog() else if (tab == "PLAYLISTS") showPlaylistManager() else renderSongs(searchInput.text.toString())
             rebuildNav()
         }
     }
@@ -697,15 +701,132 @@ class MainActivity : Activity() {
     private fun showSongOptions(index: Int) {
         if (index !in songs.indices) return
         val song = songs[index]
-        val options = arrayOf(if (favorites.contains(song.uri.toString())) "Remove from Favorites" else "Add to Favorites", "Play now", "Add to Up Next", "Show lyrics")
+        val options = arrayOf(if (favorites.contains(song.uri.toString())) "Remove from Favorites" else "Add to Favorites", "Play now", "Add to Up Next", "Add to Playlist", "Show lyrics")
         AlertDialog.Builder(this).setTitle(song.title).setItems(options) { _, which ->
             when (which) {
                 0 -> { toggleFavorite(song); renderSongs(searchInput.text.toString()) }
                 1 -> playAt(index)
                 2 -> addToUpNext(index)
-                3 -> showLyrics(song)
+                3 -> choosePlaylistForSong(song)
+                4 -> showLyrics(song)
             }
         }.show()
+    }
+
+    private fun loadPlaylists() {
+        playlists.clear()
+        val raw = getSharedPreferences("saurabh_music", MODE_PRIVATE).getString("playlists_json", null) ?: return
+        try {
+            val array = JSONArray(raw)
+            for (i in 0 until array.length()) {
+                val item = array.getJSONObject(i)
+                val name = item.optString("name").trim()
+                val tracks = item.optJSONArray("tracks") ?: JSONArray()
+                if (name.isNotBlank()) {
+                    val uris = mutableSetOf<String>()
+                    for (j in 0 until tracks.length()) uris.add(tracks.optString(j))
+                    playlists[name] = uris
+                }
+            }
+        } catch (_: Exception) { playlists.clear() }
+    }
+
+    private fun persistPlaylists() {
+        val array = JSONArray()
+        playlists.forEach { (name, tracks) ->
+            val values = JSONArray()
+            tracks.forEach { values.put(it) }
+            array.put(JSONObject().put("name", name).put("tracks", values))
+        }
+        getSharedPreferences("saurabh_music", MODE_PRIVATE).edit().putString("playlists_json", array.toString()).apply()
+    }
+
+    private fun createPlaylistDialog(onCreated: ((String) -> Unit)? = null) {
+        val input = EditText(this).apply {
+            hint = "Playlist name"
+            setTextColor(white)
+            setHintTextColor(muted)
+            setSingleLine(true)
+            background = rounded(panel2, 12)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        }
+        AlertDialog.Builder(this).setTitle("Create playlist").setView(input)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Create") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isBlank()) Toast.makeText(this, "Enter a playlist name", Toast.LENGTH_SHORT).show()
+                else if (playlists.containsKey(name)) Toast.makeText(this, "Playlist already exists", Toast.LENGTH_SHORT).show()
+                else {
+                    playlists[name] = mutableSetOf()
+                    persistPlaylists()
+                    onCreated?.invoke(name)
+                    Toast.makeText(this, "Playlist created", Toast.LENGTH_SHORT).show()
+                }
+            }.show()
+    }
+
+    private fun choosePlaylistForSong(song: Song) {
+        val names = playlists.keys.toList()
+        val options = names + "＋ Create new playlist"
+        AlertDialog.Builder(this).setTitle("Add to playlist").setItems(options.toTypedArray()) { _, which ->
+            if (which == names.size) {
+                createPlaylistDialog { name ->
+                    playlists[name]?.add(song.uri.toString())
+                    persistPlaylists()
+                }
+            } else {
+                playlists[names[which]]?.add(song.uri.toString())
+                persistPlaylists()
+                Toast.makeText(this, "Added to ${names[which]}", Toast.LENGTH_SHORT).show()
+            }
+        }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun showPlaylistManager() {
+        val names = playlists.keys.toList()
+        val options = names + "＋ Create new playlist"
+        AlertDialog.Builder(this).setTitle("YOUR PLAYLISTS").setItems(options.toTypedArray()) { _, which ->
+            if (which == names.size) createPlaylistDialog { showPlaylistManager() }
+            else showPlaylistDetails(names[which])
+        }.setPositiveButton("Done", null).show()
+    }
+
+    private fun showPlaylistDetails(name: String) {
+        val uris = playlists[name] ?: return
+        val tracks = songs.filter { uris.contains(it.uri.toString()) }
+        val options = arrayOf("Play playlist", "Rename playlist", "Delete playlist")
+        AlertDialog.Builder(this).setTitle("$name • ${tracks.size} tracks").setItems(options) { _, which ->
+            when (which) {
+                0 -> {
+                    if (tracks.isEmpty()) Toast.makeText(this, "This playlist is empty", Toast.LENGTH_SHORT).show()
+                    else {
+                        val first = songs.indexOfFirst { it.uri == tracks.first().uri }
+                        current = first
+                        miniTitle.text = tracks.first().title
+                        miniArtist.text = tracks.first().artist
+                        showAlbumArt(tracks.first(), miniArt)
+                        startServiceCommand(MusicPlaybackService.ACTION_PLAY, serviceQueueIntent(0, tracks))
+                    }
+                }
+                1 -> {
+                    val input = EditText(this).apply { setText(name); setTextColor(white); setSingleLine(true) }
+                    AlertDialog.Builder(this).setTitle("Rename playlist").setView(input)
+                        .setNegativeButton("Cancel", null).setPositiveButton("Save") { _, _ ->
+                            val newName = input.text.toString().trim()
+                            if (newName.isNotBlank() && newName != name && !playlists.containsKey(newName)) {
+                                playlists[newName] = playlists.remove(name) ?: mutableSetOf()
+                                persistPlaylists()
+                            }
+                        }.show()
+                }
+                2 -> AlertDialog.Builder(this).setTitle("Delete $name?")
+                    .setMessage("Songs in your library will not be deleted.")
+                    .setNegativeButton("Cancel", null).setPositiveButton("Delete") { _, _ ->
+                        playlists.remove(name)
+                        persistPlaylists()
+                    }.show()
+            }
+        }.setNegativeButton("Close", null).show()
     }
 
     private fun startServiceCommand(action: String, configure: (Intent.() -> Unit)? = null) {
