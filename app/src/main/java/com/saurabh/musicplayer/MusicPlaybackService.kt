@@ -264,6 +264,8 @@ class MusicPlaybackService : Service() {
                         try { mp.seekTo(savedPosition) } catch (_: Exception) {}
                         savedPosition = 0
                     }
+                    try { equalizer = Equalizer(0, mp.audioSessionId).apply { enabled = true } } catch (_: Exception) { equalizer = null }
+                    try { bassBoost = BassBoost(0, mp.audioSessionId).apply { enabled = true } } catch (_: Exception) { bassBoost = null }
                     if (autoPlay && requestAudioFocus()) startPreparedPlayer()
                     else {
                         updateSessionAndNotification(false)
