@@ -49,6 +49,7 @@ class MusicPlaybackService : Service() {
         const val EXTRA_INDICES = "queue_indices"
         const val EXTRA_START_INDEX = "start_index"
         const val EXTRA_POSITION = "position"
+        const val EXTRA_VOLUME = "volume"
         const val EXTRA_LIBRARY_INDEX = "library_index"
         const val EXTRA_TITLE = "track_title"
         const val EXTRA_ARTIST = "track_artist"
@@ -373,8 +374,12 @@ class MusicPlaybackService : Service() {
     private fun registerNoisyReceiver() {
         if (noisyRegistered) return
         val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(noisyReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        else @Suppress("DEPRECATION") registerReceiver(noisyReceiver, filter)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(noisyReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(noisyReceiver, filter)
+        }
         noisyRegistered = true
     }
 
