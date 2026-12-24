@@ -891,13 +891,35 @@ class MainActivity : Activity() {
     }
 
     private fun showOnlineDialog() {
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("ONLINE RADIO")
+            .setMessage("Free public radio directory • India stations")
+            .setView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(18), dp(8), dp(18), dp(8))
+                addView(label("Loading stations…", 13f, muted).apply { gravity = Gravity.CENTER; setPadding(0, dp(24), 0, dp(24)) })
+            })
+            .setNegativeButton("Close", null)
+            .setNeutralButton("Add stream URL", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                dialog.dismiss()
+                showManualStreamDialog()
+            }
+        }
+        dialog.show()
+        loadIndianRadioStations(dialog)
+    }
+
+    private fun showManualStreamDialog() {
         val url = EditText(this).apply {
             hint = "https://example.com/audio.mp3"; setSingleLine(true); setTextColor(white); setHintTextColor(muted)
             background = rounded(panel2, 12); setPadding(dp(12), dp(12), dp(12), dp(12))
         }
         val title = EditText(this).apply { hint = "Station / stream name"; setSingleLine(true); setTextColor(white); setHintTextColor(muted); background = rounded(panel2, 12); setPadding(dp(12), dp(12), dp(12), dp(12)) }
         val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), 0); addView(title); addView(url, params(-1, dp(52)).apply { topMargin = dp(10) }) }
-        AlertDialog.Builder(this).setTitle("Add legal online stream").setMessage("Paste a direct MP3 or internet-radio stream URL that you have permission to play.")
+        AlertDialog.Builder(this).setTitle("Add online stream").setMessage("Use a direct audio stream supplied by the station or its rights holder.")
             .setView(form).setPositiveButton("Play stream") { _, _ ->
                 val link = url.text.toString().trim()
                 if (link.startsWith("https://") || link.startsWith("http://")) {
@@ -905,6 +927,82 @@ class MainActivity : Activity() {
                     playOnline(stream)
                 } else Toast.makeText(this, "Enter a valid http or https stream URL", Toast.LENGTH_LONG).show()
             }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun loadIndianRadioStations(dialog: AlertDialog) {
+        Thread {
+            var connection: HttpURLConnection? = null
+            try {
+                val endpoint = "https://de1.api.radio-browser.info/json/stations/search?country=India&hidebroken=true&order=clickcount&reverse=true&limit=30"
+                connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 10000
+                    readTimeout = 12000
+                    setRequestProperty("User-Agent", "SaurabhMusicPlayer/1.0")
+                    setRequestProperty("Accept", "application/json")
+                }
+                val body = connection.inputStream.bufferedReader().use { it.readText() }
+                val json = org.json.JSONArray(body)
+                val stations = ArrayList<Triple<String, String, String>>()
+                for (i in 0 until json.length()) {
+                    val item = json.optJSONObject(i) ?: continue
+                    val name = item.optString("name").trim()
+                    val stream = item.optString("url_resolved").ifBlank { item.optString("url") }.trim()
+                    val homepage = item.optString("homepage").trim()
+                    if (name.isNotBlank() && (stream.startsWith("https://") || stream.startsWith("http://"))) {
+                        stations.add(Triple(name, stream, homepage))
+                    }
+                }
+                handler.post {
+                    if (isFinishing || isDestroyed || !dialog.isShowing) return@post
+                    val page = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(dp(16), dp(8), dp(16), dp(8))
+                    }
+                    page.addView(label("INDIA • LIVE RADIO", 10f, muted, true).apply { setPadding(0, 0, 0, dp(10)) })
+                    if (stations.isEmpty()) {
+                        page.addView(label("No stations are available right now. Check your internet or add a stream URL manually.", 13f, white).apply { setPadding(0, dp(18), 0, dp(18)) })
+                    } else {
+                        stations.forEachIndexed { index, station ->
+                            val row = LinearLayout(this).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER_VERTICAL
+                                setPadding(dp(10), dp(12), dp(10), dp(12))
+                                background = rounded(if (index % 2 == 0) panel else panel2, 12)
+                                val info = LinearLayout(this@MainActivity).apply {
+                                    orientation = LinearLayout.VERTICAL
+                                    layoutParams = params(0, -2, 1f)
+                                }
+                                info.addView(label(station.first, 14f, white, true))
+                                info.addView(label("INDIA • INTERNET RADIO", 9f, muted).apply { setPadding(0, dp(4), 0, 0) })
+                                addView(info)
+                                addView(label("▶", 18f, white, true).apply { setPadding(dp(12), 0, dp(4), 0) })
+                                setOnClickListener {
+                                    dialog.dismiss()
+                                    playOnline(Song(station.first, "Online radio • India", Uri.parse(station.second), true))
+                                }
+                            }
+                            val lp = params(-1, -2).apply { bottomMargin = dp(7) }
+                            page.addView(row, lp)
+                        }
+                    }
+                    val scroll = ScrollView(this).apply { addView(page) }
+                    dialog.setView(scroll)
+                }
+            } catch (_: Exception) {
+                handler.post {
+                    if (isFinishing || isDestroyed || !dialog.isShowing) return@post
+                    val page = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(dp(18), dp(16), dp(18), dp(12))
+                        addView(label("Couldn't load the radio directory. Check your internet and try again, or add a stream URL manually.", 13f, white))
+                    }
+                    dialog.setView(page)
+                }
+            } finally {
+                connection?.disconnect()
+            }
+        }.start()
     }
 
     private fun playOnline(song: Song) {
