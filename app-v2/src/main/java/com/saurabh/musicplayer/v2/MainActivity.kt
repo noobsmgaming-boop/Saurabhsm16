@@ -50,6 +50,7 @@ class MainActivity : Activity() {
     private lateinit var miniPlay: Button
     private lateinit var adapter: ArrayAdapter<String>
     private lateinit var cosmicView: CosmicBlackHoleView
+    private var expandedCosmicView: CosmicBlackHoleView? = null
     private var audioVisualizer: Visualizer? = null
     private var bassLevel = 0f
     private var section = "Home"
@@ -211,7 +212,10 @@ class MainActivity : Activity() {
                 controller?.addListener(object : Player.Listener {
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         updateMiniPlayer()
-                        if (isPlaying) attachAudioVisualizer() else cosmicView.setBassLevel(0f, false)
+                        if (isPlaying) attachAudioVisualizer() else {
+                            cosmicView.setBassLevel(0f, false)
+                            expandedCosmicView?.setBassLevel(0f, false)
+                        }
                     }
                     override fun onAudioSessionIdChanged(audioSessionId: Int) { attachAudioVisualizer() }
                     override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) = updateMiniPlayer()
@@ -308,6 +312,7 @@ class MainActivity : Activity() {
         close.gravity = Gravity.END
         panel.addView(close, LinearLayout.LayoutParams(-1, dp(40)))
         val cosmicPlayerArt = CosmicBlackHoleView(this)
+        expandedCosmicView = cosmicPlayerArt
         cosmicPlayerArt.setBassLevel(bassLevel, player.isPlaying)
         panel.addView(cosmicPlayerArt, LinearLayout.LayoutParams(-1, 0, 1f).apply { setMargins(0, dp(12), 0, dp(26)) })
         val title = TextView(this).apply { text = current?.title ?: "Nothing playing"; textSize = 23f; setTextColor(Color.WHITE); gravity = Gravity.CENTER }
@@ -337,6 +342,7 @@ class MainActivity : Activity() {
         val dialog = AlertDialog.Builder(this).setView(panel).create()
         close.setOnClickListener { dialog.dismiss() }
         dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.setOnDismissListener { expandedCosmicView = null }
         dialog.show()
         dialog.window?.setLayout(-1, (resources.displayMetrics.heightPixels * .92).toInt())
     }
@@ -427,13 +433,19 @@ class MainActivity : Activity() {
                         energy += kotlin.math.sqrt((real * real + imag * imag).toDouble())
                     }
                     bassLevel = (energy / (bins.coerceAtLeast(1) * 105.0)).toFloat().coerceIn(0f, 1f)
-                    runOnUiThread { if (!isFinishing && !isDestroyed) cosmicView.setBassLevel(bassLevel, player.isPlaying) }
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            cosmicView.setBassLevel(bassLevel, player.isPlaying)
+                            expandedCosmicView?.setBassLevel(bassLevel, player.isPlaying)
+                        }
+                    }
                 }
             }, Visualizer.getMaxCaptureRate() / 2, false, true)
             visualizer.enabled = true
             audioVisualizer = visualizer
         } catch (_: Exception) {
             cosmicView.setBassLevel(0f, player.isPlaying)
+            expandedCosmicView?.setBassLevel(0f, player.isPlaying)
         }
     }
 
