@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.ContentUris
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.media.audiofx.Visualizer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -48,6 +49,9 @@ class MainActivity : Activity() {
     private lateinit var miniArtist: TextView
     private lateinit var miniPlay: Button
     private lateinit var adapter: ArrayAdapter<String>
+    private lateinit var cosmicView: CosmicBlackHoleView
+    private var audioVisualizer: Visualizer? = null
+    private var bassLevel = 0f
     private var section = "Home"
     private var repeatMode = Player.REPEAT_MODE_OFF
     private val progressTask = object : Runnable {
@@ -92,6 +96,9 @@ class MainActivity : Activity() {
         val add = textButton("+", 22f) { showCreatePlaylist() }
         header.addView(add)
         root.addView(header)
+
+        cosmicView = CosmicBlackHoleView(this)
+        root.addView(cosmicView, LinearLayout.LayoutParams(-1, dp(228)))
 
         val heading = TextView(this).apply {
             text = "Your sound.\nYour library."
@@ -202,7 +209,11 @@ class MainActivity : Activity() {
             try {
                 controller = future.get()
                 controller?.addListener(object : Player.Listener {
-                    override fun onIsPlayingChanged(isPlaying: Boolean) = updateMiniPlayer()
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        updateMiniPlayer()
+                        if (isPlaying) attachAudioVisualizer() else cosmicView.setBassLevel(0f, false)
+                    }
+                    override fun onAudioSessionIdChanged(audioSessionId: Int) { attachAudioVisualizer() }
                     override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) = updateMiniPlayer()
                     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = updateMiniPlayer()
                 })
@@ -285,6 +296,7 @@ class MainActivity : Activity() {
         player.setMediaItems(items, start, 0L)
         player.prepare()
         player.play()
+        attachAudioVisualizer()
         updateMiniPlayer()
     }
 
@@ -295,10 +307,9 @@ class MainActivity : Activity() {
         val close = textButton("⌄", 28f) { }
         close.gravity = Gravity.END
         panel.addView(close, LinearLayout.LayoutParams(-1, dp(40)))
-        val cover = TextView(this).apply {
-            text = "♫"; textSize = 86f; gravity = Gravity.CENTER; setTextColor(Color.WHITE); setBackgroundColor(Color.rgb(30, 30, 30))
-        }
-        panel.addView(cover, LinearLayout.LayoutParams(-1, 0, 1f).apply { setMargins(0, dp(12), 0, dp(26)) })
+        val cosmicPlayerArt = CosmicBlackHoleView(this)
+        cosmicPlayerArt.setBassLevel(bassLevel, player.isPlaying)
+        panel.addView(cosmicPlayerArt, LinearLayout.LayoutParams(-1, 0, 1f).apply { setMargins(0, dp(12), 0, dp(26)) })
         val title = TextView(this).apply { text = current?.title ?: "Nothing playing"; textSize = 23f; setTextColor(Color.WHITE); gravity = Gravity.CENTER }
         val artist = TextView(this).apply { text = current?.artist ?: "Choose a song"; textSize = 14f; setTextColor(Color.LTGRAY); gravity = Gravity.CENTER; setPadding(0, dp(6), 0, dp(18)) }
         panel.addView(title); panel.addView(artist)
@@ -389,8 +400,37 @@ class MainActivity : Activity() {
     }
 
     private fun togglePlayback() {
-        controller?.let { if (it.isPlaying) it.pause() else it.play() }
+        controller?.let { if (it.isPlaying) it.pause() else { it.play(); attachAudioVisualizer() } }
         updateMiniPlayer()
+    }
+
+    private fun attachAudioVisualizer() {
+        val player = controller ?: return
+        val sessionId = player.audioSessionId
+        if (sessionId == 0) return
+        try {
+            audioVisualizer?.release()
+            val visualizer = Visualizer(sessionId)
+            visualizer.captureSize = Visualizer.getCaptureSizeRange()[1]
+            visualizer.setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
+                override fun onWaveFormDataCapture(v: Visualizer, waveform: ByteArray, samplingRate: Int) = Unit
+                override fun onFftDataCapture(v: Visualizer, fft: ByteArray, samplingRate: Int) {
+                    var energy = 0.0
+                    val bins = minOf(10, fft.size / 2)
+                    for (i in 2 until bins) {
+                        val real = fft[i * 2].toInt()
+                        val imag = fft[i * 2 + 1].toInt()
+                        energy += kotlin.math.sqrt((real * real + imag * imag).toDouble())
+                    }
+                    bassLevel = (energy / (bins.coerceAtLeast(1) * 105.0)).toFloat().coerceIn(0f, 1f)
+                    runOnUiThread { if (!isFinishing && !isDestroyed) cosmicView.setBassLevel(bassLevel, player.isPlaying) }
+                }
+            }, Visualizer.getMaxCaptureRate() / 2, false, true)
+            visualizer.enabled = true
+            audioVisualizer = visualizer
+        } catch (_: Exception) {
+            cosmicView.setBassLevel(0f, player.isPlaying)
+        }
     }
 
     private fun updateMiniPlayer() {
@@ -441,6 +481,8 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         handler.removeCallbacks(progressTask)
+        audioVisualizer?.release()
+        audioVisualizer = null
         controller?.release()
         controller = null
         worker.shutdownNow()
