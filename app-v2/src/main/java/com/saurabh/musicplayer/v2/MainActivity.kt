@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.widget.FrameLayout
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -84,7 +85,7 @@ class MainActivity : Activity() {
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(20), dp(20), dp(10))
-            setBackgroundColor(BLACK)
+            setBackgroundColor(Color.TRANSPARENT)
         }
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val brand = TextView(this).apply {
@@ -99,7 +100,6 @@ class MainActivity : Activity() {
         root.addView(header)
 
         cosmicView = CosmicBlackHoleView(this)
-        root.addView(cosmicView, LinearLayout.LayoutParams(-1, dp(228)))
 
         val heading = TextView(this).apply {
             text = "Your sound.\nYour library."
@@ -198,7 +198,11 @@ class MainActivity : Activity() {
             bottom.addView(b, LinearLayout.LayoutParams(0, dp(48), 1f))
         }
         root.addView(bottom)
-        setContentView(root)
+        val screen = FrameLayout(this)
+        screen.addView(cosmicView, FrameLayout.LayoutParams(-1, -1))
+        screen.addView(View(this).apply { setBackgroundColor(0x66000000) }, FrameLayout.LayoutParams(-1, -1))
+        screen.addView(root, FrameLayout.LayoutParams(-1, -1))
+        setContentView(screen)
     }
 
     private fun connectPlayback() {
