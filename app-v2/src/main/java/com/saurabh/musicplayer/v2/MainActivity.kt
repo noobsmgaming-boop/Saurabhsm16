@@ -2,94 +2,112 @@ package com.saurabh.musicplayer.v2
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.ContentUris
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ArrayAdapter
-import android.widget.Button
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.ListView
-import android.widget.TextView
-import android.widget.Toast
+import android.widget.*
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Locale
 import java.util.concurrent.Executors
 
-private data class Track(val title: String, val artist: String, val uri: Uri)
+private data class Track(val title: String, val artist: String, val album: String, val folder: String, val uri: Uri)
 
 class MainActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
+    private val handler = Handler(Looper.getMainLooper())
     private val tracks = mutableListOf<Track>()
     private val visibleTracks = mutableListOf<Track>()
+    private val favorites = linkedSetOf<String>()
+    private val playlists = linkedMapOf<String, MutableList<String>>()
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
+    private lateinit var root: LinearLayout
     private lateinit var list: ListView
     private lateinit var search: EditText
     private lateinit var status: TextView
-    private lateinit var playButton: Button
+    private lateinit var miniTitle: TextView
+    private lateinit var miniArtist: TextView
+    private lateinit var miniPlay: Button
     private lateinit var adapter: ArrayAdapter<String>
+    private var section = "Home"
+    private var repeatMode = Player.REPEAT_MODE_OFF
+    private val progressTask = object : Runnable {
+        override fun run() {
+            updateMiniPlayer()
+            handler.postDelayed(this, 1000)
+        }
+    }
 
     private val permission: String
-        get() = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
-        else Manifest.permission.READ_EXTERNAL_STORAGE
+        get() = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = Color.rgb(8, 8, 8)
         window.navigationBarColor = Color.rgb(8, 8, 8)
-        window.decorView.systemUiVisibility = 0
+        loadSavedData()
         buildScreen()
         connectPlayback()
-        if (ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED) {
-            loadLibrary()
-        } else {
-            requestPermissions(arrayOf(permission), REQUEST_AUDIO)
+        handler.post(progressTask)
+        if (ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED) loadLibrary()
+        else requestPermissions(arrayOf(permission), REQUEST_AUDIO)
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
         }
     }
 
     private fun buildScreen() {
-        val root = LinearLayout(this).apply {
+        root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(22), dp(20), dp(12))
-            setBackgroundColor(Color.rgb(8, 8, 8))
+            setPadding(dp(20), dp(20), dp(20), dp(10))
+            setBackgroundColor(BLACK)
         }
+        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val brand = TextView(this).apply {
             text = "SAURABH  /  MUSIC 2.0"
-            textSize = 12f
-            letterSpacing = 0.18f
+            textSize = 11f
+            letterSpacing = .18f
             setTextColor(Color.LTGRAY)
         }
-        root.addView(brand)
+        header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
+        val add = textButton("+", 22f) { showCreatePlaylist() }
+        header.addView(add)
+        root.addView(header)
+
         val heading = TextView(this).apply {
             text = "Your sound.\nYour library."
-            textSize = 34f
+            textSize = 33f
             setTextColor(Color.WHITE)
-            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-            setPadding(0, dp(18), 0, dp(18))
+            typeface = android.graphics.Typeface.create("sans-serif-medium", 0)
+            setPadding(0, dp(18), 0, dp(16))
         }
         root.addView(heading)
         search = EditText(this).apply {
-            hint = "Search songs or artists"
+            hint = "⌕   Search songs, artists, albums"
             setSingleLine(true)
-            textSize = 15f
+            textSize = 14f
             setTextColor(Color.WHITE)
             setHintTextColor(Color.GRAY)
-            setPadding(dp(14), dp(10), dp(14), dp(10))
+            setPadding(dp(14), 0, dp(14), 0)
             setBackgroundColor(Color.rgb(29, 29, 29))
             addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -98,12 +116,22 @@ class MainActivity : Activity() {
             })
         }
         root.addView(search, LinearLayout.LayoutParams(-1, dp(48)))
+
+        val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(0, dp(14), 0, dp(8)) }
+        listOf("Home", "Songs", "Albums", "Artists", "Folders", "Playlists", "Favorites").forEach { name ->
+            val b = textButton(name, 12f) { section = name; renderTracks() }
+            b.setPadding(dp(9), dp(8), dp(9), dp(8))
+            tabs.addView(b)
+        }
+        val tabScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(tabs) }
+        root.addView(tabScroll, LinearLayout.LayoutParams(-1, dp(48)))
+
         status = TextView(this).apply {
-            text = "YOUR LIBRARY"
-            textSize = 11f
-            letterSpacing = 0.12f
+            text = "YOUR MUSIC"
+            textSize = 10f
+            letterSpacing = .16f
             setTextColor(Color.LTGRAY)
-            setPadding(0, dp(20), 0, dp(10))
+            setPadding(0, dp(8), 0, dp(8))
         }
         root.addView(status)
         list = ListView(this).apply {
@@ -114,54 +142,54 @@ class MainActivity : Activity() {
         adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_2, android.R.id.text1, mutableListOf()) {
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                 val row = super.getView(position, convertView, parent)
-                val title = row.findViewById<TextView>(android.R.id.text1)
-                val subtitle = row.findViewById<TextView>(android.R.id.text2)
                 val track = visibleTracks.getOrNull(position)
-                title?.setTextColor(Color.WHITE)
-                title?.textSize = 15f
-                subtitle?.setTextColor(Color.GRAY)
-                subtitle?.textSize = 12f
-                title?.text = track?.title ?: ""
-                subtitle?.text = track?.artist ?: ""
-                row.setPadding(dp(4), dp(9), dp(4), dp(9))
+                row.findViewById<TextView>(android.R.id.text1)?.apply { setTextColor(Color.WHITE); textSize = 14f; text = track?.title ?: "" }
+                row.findViewById<TextView>(android.R.id.text2)?.apply { setTextColor(Color.GRAY); textSize = 11f; text = track?.artist ?: "" }
+                row.setPadding(dp(4), dp(8), dp(4), dp(8))
                 return row
             }
         }
         list.adapter = adapter
         list.setOnItemClickListener { _, _, position, _ -> playTrack(position) }
+        list.setOnItemLongClickListener { _, _, position, _ -> showTrackActions(visibleTracks[position]); true }
         root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
-        val nowPlaying = LinearLayout(this).apply {
+
+        val mini = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(12), dp(8), dp(12))
-            setBackgroundColor(Color.rgb(25, 25, 25))
+            setPadding(dp(12), dp(9), dp(8), dp(9))
+            setBackgroundColor(Color.rgb(28, 28, 28))
+            setOnClickListener { showFullPlayer() }
         }
-        val nowText = TextView(this).apply {
-            text = "NOW PLAYING  •  Choose a song"
-            textSize = 12f
-            setTextColor(Color.WHITE)
-        }
-        nowPlaying.addView(nowText, LinearLayout.LayoutParams(0, -2, 1f))
-        playButton = Button(this).apply {
-            text = "Ⅱ"
+        val art = TextView(this).apply {
+            text = "♫"
+            textSize = 25f
+            gravity = Gravity.CENTER
             setTextColor(Color.BLACK)
             setBackgroundColor(Color.WHITE)
-            contentDescription = "Play or pause"
-            setOnClickListener {
-                val player = controller
-                if (player == null) {
-                    Toast.makeText(this@MainActivity, "Player is connecting…", Toast.LENGTH_SHORT).show()
-                } else if (player.isPlaying) {
-                    player.pause()
-                    text = "▶"
-                } else {
-                    player.play()
-                    text = "Ⅱ"
+        }
+        mini.addView(art, LinearLayout.LayoutParams(dp(42), dp(42)))
+        val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, 0, 0) }
+        miniTitle = TextView(this).apply { text = "Nothing playing"; setTextColor(Color.WHITE); textSize = 13f; maxLines = 1 }
+        miniArtist = TextView(this).apply { text = "Choose a song"; setTextColor(Color.GRAY); textSize = 10f; maxLines = 1 }
+        info.addView(miniTitle); info.addView(miniArtist)
+        mini.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
+        miniPlay = textButton("▶", 19f) { togglePlayback() }
+        mini.addView(miniPlay)
+        root.addView(mini, LinearLayout.LayoutParams(-1, dp(62)))
+
+        val bottom = LinearLayout(this).apply { gravity = Gravity.CENTER; orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(7), 0, 0) }
+        listOf("⌂\nHome", "▤\nLibrary", "♡\nFavorites", "☷\nPlaylists").forEach { label ->
+            val b = TextView(this).apply {
+                text = label; gravity = Gravity.CENTER; textSize = 10f; setTextColor(Color.LTGRAY)
+                setOnClickListener {
+                    section = when (label.substringAfter('\n')) { "Favorites" -> "Favorites"; "Playlists" -> "Playlists"; "Library" -> "Songs"; else -> "Home" }
+                    renderTracks()
                 }
             }
+            bottom.addView(b, LinearLayout.LayoutParams(0, dp(48), 1f))
         }
-        nowPlaying.addView(playButton)
-        root.addView(nowPlaying, LinearLayout.LayoutParams(-1, dp(62)))
+        root.addView(bottom)
         setContentView(root)
     }
 
@@ -173,14 +201,13 @@ class MainActivity : Activity() {
             if (isFinishing || isDestroyed) return@addListener
             try {
                 controller = future.get()
-                controller?.addListener(object : androidx.media3.common.Player.Listener {
-                    override fun onIsPlayingChanged(isPlaying: Boolean) {
-                        playButton.text = if (isPlaying) "Ⅱ" else "▶"
-                    }
+                controller?.addListener(object : Player.Listener {
+                    override fun onIsPlayingChanged(isPlaying: Boolean) = updateMiniPlayer()
+                    override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) = updateMiniPlayer()
+                    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = updateMiniPlayer()
                 })
-            } catch (_: Exception) {
-                status.text = "PLAYER CONNECTION FAILED — REOPEN THE APP"
-            }
+                updateMiniPlayer()
+            } catch (_: Exception) { status.text = "PLAYER CONNECTION FAILED — REOPEN APP" }
         }, ContextCompat.getMainExecutor(this))
     }
 
@@ -189,92 +216,242 @@ class MainActivity : Activity() {
         worker.execute {
             val found = mutableListOf<Track>()
             val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-            val projection = arrayOf(
-                MediaStore.Audio.Media._ID,
-                MediaStore.Audio.Media.TITLE,
-                MediaStore.Audio.Media.ARTIST
-            )
+            val projection = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.ALBUM, MediaStore.Audio.Media.DATA)
             try {
-                contentResolver.query(
-                    collection, projection,
-                    "${MediaStore.Audio.Media.IS_MUSIC} != 0", null,
-                    "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
-                )?.use { cursor ->
-                    val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-                    val titleColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
-                    val artistColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                contentResolver.query(collection, projection, "${MediaStore.Audio.Media.IS_MUSIC} != 0", null, "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC")?.use { cursor ->
+                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                    val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                    val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                    val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+                    val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
                     while (cursor.moveToNext()) {
-                        val id = cursor.getLong(idColumn)
-                        val title = cursor.getString(titleColumn)?.takeIf { it.isNotBlank() } ?: "Unknown track"
-                        val artist = cursor.getString(artistColumn)?.takeIf { it.isNotBlank() && it != "<unknown>" } ?: "Unknown artist"
-                        found += Track(title, artist, ContentUris.withAppendedId(collection, id))
+                        val id = cursor.getLong(idCol)
+                        val path = if (dataCol >= 0) cursor.getString(dataCol).orEmpty() else ""
+                        found += Track(cursor.getString(titleCol)?.takeIf { it.isNotBlank() } ?: "Unknown track",
+                            cursor.getString(artistCol)?.takeIf { it.isNotBlank() && it != "<unknown>" } ?: "Unknown artist",
+                            cursor.getString(albumCol)?.takeIf { it.isNotBlank() && it != "<unknown>" } ?: "Unknown album",
+                            path.substringBeforeLast("/", "Music").substringAfterLast("/"),
+                            ContentUris.withAppendedId(collection, id))
                     }
                 }
-            } catch (_: SecurityException) {
-                runOnUiThread { status.text = "MUSIC PERMISSION REQUIRED" }
-                return@execute
             } catch (_: Exception) {
                 runOnUiThread { status.text = "COULDN’T READ MUSIC LIBRARY" }
                 return@execute
             }
-            runOnUiThread {
-                tracks.clear()
-                tracks.addAll(found)
-                renderTracks()
-                if (tracks.isEmpty()) status.text = "NO SONGS FOUND — ADD AUDIO TO YOUR DEVICE"
-            }
+            runOnUiThread { tracks.clear(); tracks.addAll(found); renderTracks() }
         }
     }
 
     private fun renderTracks() {
         if (!::adapter.isInitialized) return
         val query = search.text?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val base = when (section) {
+            "Favorites" -> tracks.filter { favorites.contains(key(it)) }
+            "Albums" -> tracks.distinctBy { it.album }
+            "Artists" -> tracks.distinctBy { it.artist }
+            "Folders" -> tracks.distinctBy { it.folder }
+            "Playlists" -> emptyList()
+            else -> tracks
+        }
         visibleTracks.clear()
-        visibleTracks.addAll(tracks.filter {
-            query.isEmpty() || it.title.lowercase(Locale.ROOT).contains(query) ||
-                it.artist.lowercase(Locale.ROOT).contains(query)
+        visibleTracks.addAll(base.filter { t ->
+            val text = if (section == "Albums") t.album else if (section == "Artists") t.artist else if (section == "Folders") t.folder else "${t.title} ${t.artist} ${t.album}"
+            query.isEmpty() || text.lowercase(Locale.ROOT).contains(query)
         })
         adapter.clear()
-        adapter.addAll(visibleTracks.map { it.title })
+        adapter.addAll(visibleTracks.map { if (section == "Albums") it.album else if (section == "Artists") it.artist else if (section == "Folders") it.folder else it.title })
         adapter.notifyDataSetChanged()
-        status.text = "${visibleTracks.size} TRACKS"
+        status.text = when (section) {
+            "Playlists" -> "${playlists.size} PLAYLISTS  •  TAP + TO CREATE"
+            else -> "${visibleTracks.size} ${section.uppercase(Locale.ROOT)}"
+        }
+        if (section == "Playlists") showPlaylistRows()
+    }
+
+    private fun showPlaylistRows() {
+        visibleTracks.clear()
+        adapter.clear()
+        adapter.addAll(playlists.keys.toList())
+        adapter.notifyDataSetChanged()
+        list.setOnItemClickListener { _, _, position, _ -> openPlaylist(playlists.keys.elementAtOrNull(position) ?: return@setOnItemClickListener) }
     }
 
     private fun playTrack(position: Int) {
         val track = visibleTracks.getOrNull(position) ?: return
-        val player = controller ?: run {
-            Toast.makeText(this, "Player is still connecting", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val metadata = MediaMetadata.Builder()
-            .setTitle(track.title)
-            .setArtist(track.artist)
-            .build()
-        player.setMediaItem(MediaItem.Builder().setUri(track.uri).setMediaMetadata(metadata).build())
+        val player = controller ?: return Toast.makeText(this, "Player is connecting…", Toast.LENGTH_SHORT).show()
+        val queue = if (section == "Playlists") visibleTracks else visibleTracks
+        val items = queue.map { t -> MediaItem.Builder().setUri(t.uri).setMediaMetadata(MediaMetadata.Builder().setTitle(t.title).setArtist(t.artist).setAlbumTitle(t.album).build()).build() }
+        val start = queue.indexOf(track).coerceAtLeast(0)
+        player.setMediaItems(items, start, 0L)
         player.prepare()
         player.play()
-        playButton.text = "Ⅱ"
+        updateMiniPlayer()
+    }
+
+    private fun showFullPlayer() {
+        val player = controller ?: return
+        val current = player.currentMediaItem?.mediaMetadata
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(dp(24), dp(24), dp(24), dp(24)); setBackgroundColor(BLACK) }
+        val close = textButton("⌄", 28f) { }
+        close.gravity = Gravity.END
+        panel.addView(close, LinearLayout.LayoutParams(-1, dp(40)))
+        val cover = TextView(this).apply {
+            text = "♫"; textSize = 86f; gravity = Gravity.CENTER; setTextColor(Color.WHITE); setBackgroundColor(Color.rgb(30, 30, 30))
+        }
+        panel.addView(cover, LinearLayout.LayoutParams(-1, 0, 1f).apply { setMargins(0, dp(12), 0, dp(26)) })
+        val title = TextView(this).apply { text = current?.title ?: "Nothing playing"; textSize = 23f; setTextColor(Color.WHITE); gravity = Gravity.CENTER }
+        val artist = TextView(this).apply { text = current?.artist ?: "Choose a song"; textSize = 14f; setTextColor(Color.LTGRAY); gravity = Gravity.CENTER; setPadding(0, dp(6), 0, dp(18)) }
+        panel.addView(title); panel.addView(artist)
+        val seek = SeekBar(this).apply { max = player.duration.takeIf { it > 0 }?.toInt() ?: 1000; progress = player.currentPosition.toInt().coerceAtLeast(0) }
+        panel.addView(seek)
+        val times = TextView(this).apply { text = "${time(player.currentPosition)}                              ${time(player.duration)}"; setTextColor(Color.GRAY); textSize = 11f }
+        panel.addView(times)
+        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, user: Boolean) { if (user) times.text = "${time(p.toLong())}                              ${time(player.duration)}" }
+            override fun onStartTrackingTouch(s: SeekBar?) = Unit
+            override fun onStopTrackingTouch(s: SeekBar?) { player.seekTo(seek.progress.toLong()) }
+        })
+        val controls = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, dp(18), 0, dp(12)) }
+        controls.addView(textButton("⤨", 22f) { player.shuffleModeEnabled = !player.shuffleModeEnabled })
+        controls.addView(textButton("|◀", 23f) { player.seekToPreviousMediaItem() })
+        controls.addView(textButton(if (player.isPlaying) "Ⅱ" else "▶", 29f) { if (player.isPlaying) player.pause() else player.play(); showFullPlayerRefresh() })
+        controls.addView(textButton("▶|", 23f) { player.seekToNextMediaItem() })
+        controls.addView(textButton("↻", 22f) { repeatMode = (repeatMode + 1) % 3; player.repeatMode = repeatMode; Toast.makeText(this, listOf("Repeat off", "Repeat one", "Repeat all")[repeatMode], Toast.LENGTH_SHORT).show() })
+        panel.addView(controls)
+        val extra = LinearLayout(this).apply { gravity = Gravity.CENTER }
+        extra.addView(textButton(if (favorites.contains(player.currentMediaItem?.mediaId ?: "")) "♥ Favorite" else "♡ Favorite", 14f) { toggleCurrentFavorite() })
+        extra.addView(textButton("☷ Queue", 14f) { showQueue() })
+        extra.addView(textButton("♫ Lyrics", 14f) { showLyrics(title.text.toString(), artist.text.toString()) })
+        panel.addView(extra)
+        val dialog = AlertDialog.Builder(this).setView(panel).create()
+        close.setOnClickListener { dialog.dismiss() }
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.show()
+        dialog.window?.setLayout(-1, (resources.displayMetrics.heightPixels * .92).toInt())
+    }
+
+    private fun showFullPlayerRefresh() { updateMiniPlayer() }
+
+    private fun showTrackActions(track: Track) {
+        val actions = arrayOf(if (favorites.contains(key(track))) "Remove from Favorites" else "Add to Favorites", "Add to Playlist", "Play Next", "Song Details")
+        AlertDialog.Builder(this).setTitle(track.title).setItems(actions) { _, which ->
+            when (which) {
+                0 -> { if (!favorites.add(key(track))) favorites.remove(key(track)); saveData(); renderTracks() }
+                1 -> choosePlaylist(track)
+                2 -> controller?.addMediaItem(MediaItem.fromUri(track.uri))
+                3 -> AlertDialog.Builder(this).setMessage("Artist: ${track.artist}\nAlbum: ${track.album}\nFolder: ${track.folder}").setPositiveButton("OK", null).show()
+            }
+        }.show()
+    }
+
+    private fun showCreatePlaylist() {
+        val input = EditText(this).apply { hint = "Playlist name"; setTextColor(Color.WHITE) }
+        AlertDialog.Builder(this).setTitle("Create playlist").setView(input)
+            .setNegativeButton("Cancel", null).setPositiveButton("Create") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isNotEmpty() && !playlists.containsKey(name)) { playlists[name] = mutableListOf(); saveData(); section = "Playlists"; renderTracks() }
+            }.show()
+    }
+
+    private fun choosePlaylist(track: Track) {
+        if (playlists.isEmpty()) return showCreatePlaylist()
+        val names = playlists.keys.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Add to playlist").setItems(names) { _, which ->
+            playlists[names[which]]?.add(key(track)); saveData(); Toast.makeText(this, "Added to ${names[which]}", Toast.LENGTH_SHORT).show()
+        }.setNeutralButton("New playlist") { _, _ -> showCreatePlaylist() }.show()
+    }
+
+    private fun openPlaylist(name: String) {
+        val ids = playlists[name].orEmpty()
+        visibleTracks.clear()
+        visibleTracks.addAll(tracks.filter { ids.contains(key(it)) })
+        adapter.clear(); adapter.addAll(visibleTracks.map { it.title }); adapter.notifyDataSetChanged()
+        status.text = name.uppercase(Locale.ROOT) + "  •  ${visibleTracks.size} SONGS"
+        list.setOnItemClickListener { _, _, position, _ -> playTrack(position) }
+    }
+
+    private fun showQueue() {
+        val p = controller ?: return
+        val names = (0 until p.mediaItemCount).map { p.getMediaItemAt(it).mediaMetadata.title?.toString() ?: "Unknown" }
+        AlertDialog.Builder(this).setTitle("Playing queue").setItems(names.toTypedArray()) { _, which -> p.seekTo(which, 0L); p.play() }.setPositiveButton("Done", null).show()
+    }
+
+    private fun showLyrics(title: String, artist: String) {
+        AlertDialog.Builder(this).setTitle("Lyrics").setMessage("Lyrics for $title — $artist\n\nNo embedded or licensed lyrics were found for this track.").setPositiveButton("OK", null).show()
+    }
+
+    private fun toggleCurrentFavorite() {
+        val item = controller?.currentMediaItem ?: return
+        val id = item.mediaId.ifBlank { item.localConfiguration?.uri?.toString().orEmpty() }
+        if (!favorites.add(id)) favorites.remove(id)
+        saveData()
+        Toast.makeText(this, if (favorites.contains(id)) "Added to Favorites" else "Removed from Favorites", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun togglePlayback() {
+        controller?.let { if (it.isPlaying) it.pause() else it.play() }
+        updateMiniPlayer()
+    }
+
+    private fun updateMiniPlayer() {
+        val p = controller ?: return
+        miniTitle.text = p.mediaMetadata.title?.toString() ?: "Nothing playing"
+        miniArtist.text = p.mediaMetadata.artist?.toString() ?: "Choose a song"
+        miniPlay.text = if (p.isPlaying) "Ⅱ" else "▶"
+    }
+
+    private fun time(ms: Long): String {
+        if (ms < 0) return "0:00"
+        val seconds = ms / 1000
+        return String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60)
+    }
+
+    private fun key(track: Track) = track.uri.toString()
+    private fun loadSavedData() {
+        val prefs = getSharedPreferences("saurabh_music_data", MODE_PRIVATE)
+        favorites.addAll(prefs.getStringSet("favorites", emptySet()) ?: emptySet())
+        val raw = prefs.getString("playlists", "{}") ?: "{}"
+        try {
+            val json = JSONObject(raw)
+            json.keys().forEach { name ->
+                val arr = json.getJSONArray(name)
+                playlists[name] = MutableList(arr.length()) { i -> arr.getString(i) }
+            }
+        } catch (_: Exception) { }
+    }
+
+    private fun saveData() {
+        val json = JSONObject()
+        playlists.forEach { (name, songs) -> json.put(name, JSONArray(songs)) }
+        getSharedPreferences("saurabh_music_data", MODE_PRIVATE).edit()
+            .putStringSet("favorites", favorites.toSet()).putString("playlists", json.toString()).apply()
+    }
+
+    private fun textButton(label: String, size: Float, action: () -> Unit) = Button(this).apply {
+        text = label; textSize = size; setTextColor(Color.WHITE)
+        setBackgroundColor(Color.TRANSPARENT); isAllCaps = false
+        setPadding(dp(8), dp(4), dp(8), dp(4)); setOnClickListener { action() }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQUEST_AUDIO && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-            loadLibrary()
-        } else if (requestCode == REQUEST_AUDIO) {
-            status.text = "ALLOW MUSIC ACCESS TO SHOW YOUR SONGS"
-        }
+        if (requestCode == REQUEST_AUDIO && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) loadLibrary()
+        else if (requestCode == REQUEST_AUDIO) status.text = "ALLOW MUSIC ACCESS TO SHOW YOUR SONGS"
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(progressTask)
         controller?.release()
         controller = null
         worker.shutdownNow()
         super.onDestroy()
     }
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     companion object {
         private const val REQUEST_AUDIO = 100
+        private const val REQUEST_NOTIFICATIONS = 101
+        private const val BLACK = 0xFF080808.toInt()
     }
 }
