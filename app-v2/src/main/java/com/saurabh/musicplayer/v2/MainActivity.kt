@@ -410,7 +410,7 @@ class MainActivity : Activity() {
             return
         }
         val player = controller ?: return
-        val sessionId = player.audioSessionId
+        val sessionId = PlaybackService.currentAudioSessionId
         if (sessionId == 0) return
         try {
             audioVisualizer?.release()
