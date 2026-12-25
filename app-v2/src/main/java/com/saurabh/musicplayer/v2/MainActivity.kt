@@ -405,6 +405,10 @@ class MainActivity : Activity() {
     }
 
     private fun attachAudioVisualizer() {
+        if (Build.VERSION.SDK_INT >= 23 && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            if (!isFinishing) requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_VISUALIZER)
+            return
+        }
         val player = controller ?: return
         val sessionId = player.audioSessionId
         if (sessionId == 0) return
@@ -477,6 +481,7 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQUEST_AUDIO && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) loadLibrary()
         else if (requestCode == REQUEST_AUDIO) status.text = "ALLOW MUSIC ACCESS TO SHOW YOUR SONGS"
+        if (requestCode == REQUEST_VISUALIZER && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) attachAudioVisualizer()
     }
 
     override fun onDestroy() {
@@ -494,6 +499,7 @@ class MainActivity : Activity() {
     companion object {
         private const val REQUEST_AUDIO = 100
         private const val REQUEST_NOTIFICATIONS = 101
+        private const val REQUEST_VISUALIZER = 102
         private const val BLACK = 0xFF080808.toInt()
     }
 }
